@@ -11,7 +11,7 @@ const csp = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
-  `connect-src 'self' ${supabase} ${supabaseWs}${dev ? ' ws: http://localhost:*' : ''}`,
+  `connect-src 'self' data: blob: ${supabase} ${supabaseWs}${dev ? ' ws: http://localhost:*' : ''}`,
   "worker-src 'self' blob:",
   "object-src 'none'",
   "base-uri 'self'",

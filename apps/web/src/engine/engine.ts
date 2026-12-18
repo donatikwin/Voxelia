@@ -1,3 +1,4 @@
+import 'pixi.js/unsafe-eval'; // CSP без 'unsafe-eval': Pixi собирает шейдеры/униформы без eval
 import { Application, Container, CullerPlugin, Graphics, Sprite, TextureSource, extensions } from 'pixi.js';
 import {
   BUILDING_TYPES, CHUNK, ambientLight, canPlaceLamp, dayOfYear, LAMP_COST, formatHour, localHour, placeLamp, GROUND, HALF_W, STAGE_LABEL, buildingAt, canClear, canPlace, chunkKey, chunkScreenBounds,
