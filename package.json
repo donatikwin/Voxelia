@@ -11,5 +11,9 @@
     "sprites:templates": "pnpm --filter @voxelia/web sprites:templates",
     "persona:add": "pnpm --filter @voxelia/web persona:add",
     "worker": "pnpm --filter @voxelia/web worker"
+  },
+  "dependencies": {
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.120.1"
   }
 }

@@ -1,7 +1,7 @@
 import { Application, Container, CullerPlugin, Graphics, Sprite, TextureSource, extensions } from 'pixi.js';
 import {
   BUILDING_TYPES, CHUNK, ambientLight, canPlaceLamp, dayOfYear, LAMP_COST, formatHour, localHour, placeLamp, windowLevels, GROUND, HALF_W, STAGE_LABEL, buildingAt, canClear, canPlace, chunkKey, chunkScreenBounds,
-  buildRoad, clearTile, clearedForChunk, clearedGrass, isBridge, planRoad, removeRoad, roadLine, type RoadPlan, buildPath, planPath, type PathPlan, createWorld, demolishBuilding, emptyEdits, generateChunk, getStage, groundOf, hash2,
+  buildRoad, clearTile, clearedForChunk, clearedGrass, isBridge, planRoad, removeRoad, roadLine, type RoadPlan, type EditAction, type WorldSnapshot, editsFromSnapshot, buildPath, planPath, type PathPlan, createWorld, demolishBuilding, emptyEdits, generateChunk, getStage, groundOf, hash2,
   neighborMask, placeBuilding, screenToTileF, tileCache, tileKey, tileToScreen, treeOn, walkCost,
   type BuildingTypeId, type World, type WorldEdits,
 } from '@voxelia/world';
@@ -162,6 +162,8 @@ export class Engine {
 
   onHover: (info: HoverInfo | null) => void = () => {};
   onStats: (s: Stats) => void = () => {};
+  /** Правка применена локально — отправить на сервер (редактор). Сервер проверит её ещё раз. */
+  onAction: (a: EditAction) => void = () => {};
   onSelect: (info: HoverInfo) => void = () => {};
 
   constructor(private opts: EngineOptions) {}
@@ -243,6 +245,52 @@ export class Engine {
     const { sx, sy } = tileToScreen(this.world.spawn.x, this.world.spawn.y);
     this.cam.x = sx; this.cam.y = sy;
     this.fling = null; this.zoomAnim = null;
+  }
+
+  /** Мир загружен из базы: дальше правки приходят оттуда, стартовая сцена не нужна. */
+  private online = false;
+
+  /**
+   * Применить снимок мира из базы (при загрузке и после каждой правки — своей или чужой).
+   * Меняется только то, что отличается: деревья, земля вокруг расчистки, здания, дороги.
+   */
+  loadSnapshot(s: WorldSnapshot) {
+    if (s.seed !== this.opts.seed) { this.opts = { ...this.opts, seed: s.seed }; this.online = true; this.resetWorld(); }
+    this.online = true;
+    const next = editsFromSnapshot(s);
+    const prev = this.edits;
+    // снесённые здания
+    const ids = new Set(next.buildings.map((b) => b.id));
+    for (const b of prev.buildings)
+      if (!ids.has(b.id)) {
+        this.buildings.get(b.id)?.clear();
+        this.buildings.delete(b.id);
+        for (const c of this.citizens) c.forgetBuilding(b);
+      }
+    // местные здания с тем же местом, но другим id (созданы до ответа сервера) — заменяются серверными
+    for (const [id, v] of this.buildings) if (!ids.has(id)) { v.clear(); this.buildings.delete(id); }
+    // вырубленные деревья и расчистка
+    for (const k of next.removedTrees) if (!prev.removedTrees.has(k)) this.removeTree(k);
+    for (const k of [...next.roads, ...next.paths, ...next.lamps]) this.removeTree(k);
+    for (const k of next.cleared) this.removeTree(k);
+    const changed = [...next.cleared].filter((k) => !prev.cleared.has(k)).concat([...prev.cleared].filter((k) => !next.cleared.has(k)));
+    this.edits = next;
+    this.tile = tileCache(this.world, this.edits);
+    this.treasury = s.treasury;
+    for (const c of this.citizens) if (c.home && !ids.has(c.home.id)) c.forgetBuilding(c.home);
+    if (changed.length) {
+      const seen = new Set<string>();
+      for (const k of changed) {
+        const [x, y] = k.split(',').map(Number);
+        const ck = chunkKey(Math.floor(x / CHUNK), Math.floor(y / CHUNK));
+        if (changed.length > 40 && seen.has(ck)) continue; // массово — по разу на чанк
+        seen.add(ck);
+        this.rebuildTerrainAround(x, y);
+      }
+    }
+    this.editsVersion++;
+    this.refreshPaths();
+    this.lastHoverKey = '';
   }
 
   /** Снять выделение клетки (на телефоне выделение остаётся после тапа). */
@@ -623,6 +671,7 @@ export class Engine {
     const b = placeBuilding(this.world, this.edits, type, x, y, Date.now());
     if (!b) return;
     this.treasury -= BUILDING_TYPES[type].cost;
+    this.onAction({ type: 'build', building: type, x, y });
     for (let j = 0; j < BUILDING_TYPES[type].h; j++)
       for (let i = 0; i < BUILDING_TYPES[type].w; i++) this.removeTree(tileKey(x + i, y + j));
     this.editsVersion++;
@@ -690,6 +739,7 @@ export class Engine {
   private applyTool(tool: Tool, x: number, y: number) {
     if (tool === 'road' || tool === 'path') { this.lineClick(tool, x, y); return; }
     if (!this.toolCheck(tool, x, y).ok) return;
+    this.onAction({ type: tool, x, y });
     const k = tileKey(x, y);
     if (tool === 'lamp') {
       const cost = LAMP_COST;
@@ -739,6 +789,7 @@ export class Engine {
     const line = roadLine(this.lineStart, { x, y });
     const plan = kind === 'road' ? buildRoad(this.world, this.edits, line) : buildPath(this.world, this.edits, line);
     if (!plan.ok) return;
+    this.onAction({ type: kind, from: { ...this.lineStart }, to: { x, y } });
     this.treasury -= plan.cost;
     for (const p of plan.tiles) this.removeTree(tileKey(p.x, p.y));
     this.lineStart = this.lineEnd = null;

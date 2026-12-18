@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Engine, EngineOptions, HoverInfo, Stats } from '@/engine/engine';
 import DebugPanel, { infoText, viewText } from './DebugPanel';
+import { supabaseBrowser } from '@/lib/supabaseBrowser';
+import { loadSnapshot } from '@/lib/worldStore';
 
 const DEFAULT_OPTIONS: EngineOptions = {
   seed: 'voxelia',
@@ -29,6 +31,13 @@ export default function GameView({ mode = 'view' }: { mode?: 'view' | 'editor' }
   const [selected, setSelected] = useState<HoverInfo | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
   const [ready, setReady] = useState(false);
+  /** Сообщение о сохранении/ошибке (редактор) или о связи с сервером. */
+  const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const id = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(id);
+  }, [notice]);
   /** Режим съёмки (редактор): весь интерфейс скрыт, на экране только город. */
   const [filming, setFilming] = useState(false);
   // телефон: панель отладки свёрнута, выбор клетки — карточкой снизу
@@ -44,6 +53,7 @@ export default function GameView({ mode = 'view' }: { mode?: 'view' | 'editor' }
   useEffect(() => {
     let disposed = false;
     let engine: Engine | null = null;
+    let stopWorld = () => {};
     (async () => {
       // pixi.js работает только в браузере — грузим движок динамически
       const { Engine } = await import('@/engine/engine');
@@ -56,10 +66,12 @@ export default function GameView({ mode = 'view' }: { mode?: 'view' | 'editor' }
       if (disposed) { engine.destroy(); return; }
       engineRef.current = engine;
       setReady(true);
+      void connectWorld(engine, editor, () => disposed, setNotice).then((stop) => { if (disposed) stop(); else stopWorld = stop; });
       (window as unknown as { voxelia: Engine }).voxelia = engine; // для отладки из консоли
     })();
     return () => {
       disposed = true;
+      stopWorld();
       engine?.destroy();
       engineRef.current = null;
     };
@@ -103,6 +115,7 @@ export default function GameView({ mode = 'view' }: { mode?: 'view' | 'editor' }
     <>
       <div ref={hostRef} className="game" />
       {!ready && <div className="loading">Строим мир…</div>}
+      {notice && !filming && <div className="notice">{notice}</div>}
       {filming && <button className="btn film-exit" aria-label="Показать интерфейс" onClick={() => setFilming(false)}>👁</button>}
       {!filming && <>
       {stats && (
@@ -141,7 +154,7 @@ export default function GameView({ mode = 'view' }: { mode?: 'view' | 'editor' }
         hover={hover ?? selected}
         onChange={update}
         onAddCitizen={(id?: string) => engineRef.current?.addCitizen(id)}
-        onAddFunds={() => engineRef.current?.addFunds(50_000)}
+        onAddFunds={() => void addFunds(engineRef.current, setNotice)}
         onHome={() => engineRef.current?.centerOnSpawn()}
         onReloadSprites={() => engineRef.current?.reloadSprites()}
         onFilm={() => setFilming(true)}
@@ -149,4 +162,58 @@ export default function GameView({ mode = 'view' }: { mode?: 'view' | 'editor' }
       </>}
     </>
   );
+}
+
+/**
+ * Связь с миром в Supabase: загрузить снимок, подписаться на изменения (живые обновления),
+ * в редакторе — отправлять правки на сервер. Без настроенной базы город работает локально, как раньше.
+ * Возвращает функцию отписки.
+ */
+async function connectWorld(engine: Engine, editor: boolean, disposed: () => boolean, notify: (s: string) => void): Promise<() => void> {
+  const db = supabaseBrowser();
+  if (!db) return () => {};
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let loading = false, again = false;
+  const reload = async () => {
+    if (loading) { again = true; return; }
+    loading = true;
+    try {
+      const snap = await loadSnapshot(db);
+      if (!disposed()) engine.loadSnapshot(snap);
+    } catch (e) {
+      notify(`Нет связи с сервером мира: ${(e as Error).message}`);
+    } finally {
+      loading = false;
+      if (again) { again = false; void reload(); }
+    }
+  };
+  const soon = () => { if (timer) clearTimeout(timer); timer = setTimeout(() => void reload(), 250); };
+
+  await reload();
+  const channel = db.channel('world')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'world' }, soon)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'buildings' }, soon)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'tile_edits' }, soon)
+    .subscribe();
+
+  if (editor)
+    engine.onAction = async (action) => {
+      try {
+        const r = await fetch('/api/world/action', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action }) });
+        const j = (await r.json()) as { error?: string };
+        if (!r.ok) { notify(`⛔ ${j.error ?? 'Ошибка сервера'}`); soon(); }
+      } catch {
+        notify('⛔ Сервер недоступен — правка не сохранена');
+        soon();
+      }
+    };
+  return () => { if (timer) clearTimeout(timer); void db.removeChannel(channel); engine.onAction = () => {}; };
+}
+
+/** +50 000 в казну: через сервер, если мир в базе, иначе локально. */
+async function addFunds(engine: Engine | null, notify: (s: string) => void) {
+  if (!engine) return;
+  if (!supabaseBrowser()) { engine.addFunds(50_000); return; }
+  const r = await fetch('/api/world/action', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ funds: 50_000 }) });
+  if (!r.ok) notify(`⛔ ${((await r.json()) as { error?: string }).error ?? 'Ошибка'}`);
 }

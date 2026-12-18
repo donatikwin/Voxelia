@@ -13,3 +13,4 @@ export * from './roads';
 export * from './daytime';
 export * from './config';
 export * from './street';
+export * from './actions';
