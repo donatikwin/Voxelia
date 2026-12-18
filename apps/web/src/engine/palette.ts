@@ -11,6 +11,14 @@ export interface Palette {
   bush: [string, string, string];
   flowers: string[]; tuft: [string, string]; stone: [string, string, string];
   path: [string, string, string];
+  /** Асфальт: базовый, тёмный, разметка. */
+  road: [string, string, string];
+  /** Тротуар: плитка, шов плитки, поребрик. */
+  sidewalk: [string, string, string];
+  /** Фонарь: столб, тень столба, плафон. */
+  lamp: [string, string, string];
+  /** Мост: настил, тёмная доска, перила. */
+  bridge: [string, string, string];
   roofFlat: string; roofPitched: [string, string]; snow: string | null;
   ripples: boolean;
 }
@@ -27,6 +35,10 @@ export const PALETTES: Record<Season, Palette> = {
     bush: ['#4f8a3a', '#3f7230', '#64a24a'],
     flowers: ['#f4f1e6', '#f2d14b', '#e46a8c', '#9b7fe0'], tuft: ['#3f6f28', '#79b752'], stone: ['#8d8b86', '#6c6a66', '#b4b2ac'],
     path: ['#a88a5c', '#94784e', '#b99b6b'],
+    road: ['#55585c', '#4a4d51', '#e8e0c4'],
+    sidewalk: ['#b8b2a6', '#a39d92', '#7d7a74'],
+    bridge: ['#9a7448', '#7c5a36', '#5a3f26'],
+    lamp: ['#4a4f57', '#33373d', '#f1ead0'],
     roofFlat: '#6d7378', roofPitched: ['#9a4632', '#7a3426'], snow: null,
     ripples: true,
   },
@@ -41,6 +53,10 @@ export const PALETTES: Record<Season, Palette> = {
     bush: ['#7d8f7c', '#6a7b69', '#93a491'],
     flowers: [], tuft: ['#b9c4cc', '#ffffff'], stone: ['#8d8b86', '#6c6a66', '#f4f8fb'],
     path: ['#b9b0a6', '#a49a8f', '#cbc4bb'],
+    road: ['#6d7176', '#62666b', '#dfe3e6'],
+    sidewalk: ['#e6ebef', '#d3dae0', '#9aa1a8'],
+    bridge: ['#8a6b4a', '#6f5539', '#f2f6f9'],
+    lamp: ['#4a4f57', '#33373d', '#f1ead0'],
     roofFlat: '#eef3f6', roofPitched: ['#f3f7fa', '#d5dee6'], snow: '#f4f8fb',
     ripples: false,
   },

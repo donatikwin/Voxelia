@@ -1,6 +1,6 @@
 import { Container, Rectangle, Sprite, Texture } from 'pixi.js';
-import type { DepthLayer } from './depthLayer';
-import { BUILDING_TYPES, HALF_W, PX, tileToScreen, type Building, type StageId } from '@voxelia/world';
+import { DepthLayer } from './depthLayer';
+import { BUILDING_TYPES, HALF_W, PX, lightHash, tileToScreen, type Building, type StageId } from '@voxelia/world';
 import type { TextureSet } from './textures';
 
 /**
@@ -26,11 +26,29 @@ export class BuildingView {
   shadow: Sprite | null = null;
   stage: StageId | null = null;
   private frames: Texture[] = [];
+  /** Свет окон: на каждую полосу — по спрайту на группу окон. */
+  private lights: Sprite[][] = [];
+  /** Личный сдвиг расписания окон (0..1) — дома живут не синхронно. */
+  readonly shift: number;
   private puffs: Puff[] = [];
 
-  constructor(readonly b: Building, private objects: DepthLayer, private shadows: Container, private fx: Container) {}
+  constructor(readonly b: Building, private objects: DepthLayer, private shadows: Container, private fx: Container) {
+    this.shift = lightHash(b.x, b.y, 7);
+  }
+
+  /** Яркость групп окон (windowLevels из @voxelia/world). */
+  setWindows(levels: readonly number[]) {
+    for (const row of this.lights)
+      for (let g = 0; g < row.length; g++) {
+        const a = levels[g] ?? 0;
+        row[g].alpha = a;
+        row[g].visible = a > 0.01;
+      }
+  }
 
   setStage(tex: TextureSet, stage: StageId) {
+    // у каждого дома свой рисунок горящих окон
+    const variant = ((Math.imul(this.b.x, 73856093) ^ Math.imul(this.b.y, 19349663)) >>> 0) % 1000 / 1000;
     this.clear();
     this.stage = stage;
     const t = BUILDING_TYPES[this.b.type];
@@ -50,8 +68,25 @@ export class BuildingView {
       this.frames.push(frame);
       const s = new Sprite(frame);
       s.position.set(O.sx - bt.ox + px0, O.sy - bt.oy);
-      this.objects.put(s, sliceDepth(rect, D0 + k, D0 + k + 1));
+      const depth = sliceDepth(rect, D0 + k, D0 + k + 1);
+      this.objects.put(s, depth);
       this.slices.push(s);
+      // свет окон — сразу поверх своей полосы (та же глубина + чуть-чуть), ночь его не затемняет
+      const night = bt.night?.[Math.floor(variant * bt.night.length)];
+      if (night) {
+        const pair = night.map((nt, i) => {
+          const f = new Texture({ source: nt.source, frame: new Rectangle(px0, 0, px1 - px0, fr.height) });
+          this.frames.push(f);
+          const l = new Sprite(f);
+          l.position.copyFrom(s.position);
+          l.alpha = 0;
+          l.visible = false;
+          DepthLayer.markLight(l);
+          this.objects.put(l, depth + 0.001 * (i + 1));
+          return l;
+        });
+        this.lights.push(pair);
+      }
     }
 
     const sh = tex.buildingShadows[this.b.type][stage];
@@ -88,6 +123,8 @@ export class BuildingView {
 
   clear() {
     for (const s of this.slices) s.destroy();
+    for (const pair of this.lights) for (const l of pair) l.destroy();
+    this.lights = [];
     for (const f of this.frames) f.destroy(false);
     for (const p of this.puffs) p.sprite.destroy();
     this.shadow?.destroy();

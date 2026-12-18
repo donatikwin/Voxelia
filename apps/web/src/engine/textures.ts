@@ -1,9 +1,10 @@
 import { Assets, CanvasSource, Rectangle, Texture, type TextureSource } from 'pixi.js';
-import { BUILDING_TYPES, PX, STAGES, type BuildingTypeId, type GroundDecor, type StageId, type TreeKind } from '@voxelia/world';
+import { BUILDING_TYPES, PX, STAGES, WINDOW_GROUPS, type BuildingTypeId, type GroundDecor, type StageId, type TreeKind } from '@voxelia/world';
 import { PALETTES, type Palette, type Season } from './palette';
+import { windowGroupsPx } from './nightLights';
 import { PixelCanvas, rgb } from './pixelart';
 import {
-  buildingShadowPx, citizenShadowPx, cursorPx, diamondUV, placeholderFor, scaled, treeShadowPx, type Drawn,
+  buildingShadowPx, citizenShadowPx, cursorPx, diamondUV, lightBlobPx, placeholderFor, scaled, treeShadowPx, type Drawn,
 } from './placeholders';
 import { CITIZEN_DIRS, CITIZEN_FRAMES } from './spriteSpec';
 import type { TileInput } from './mixPixels';
@@ -27,6 +28,8 @@ export interface SpriteTex { texture: Texture; ox: number; oy: number }
 export interface BuildingTex extends SpriteTex {
   /** Точки выхода дыма относительно якоря. */
   smoke: { x: number; y: number }[];
+  /** Свет окон ночью: варианты рисунка → картинки групп окон (тот же размер и якорь, что у спрайта). */
+  night?: Texture[][];
 }
 
 export interface TextureSet {
@@ -38,6 +41,9 @@ export interface TextureSet {
   tileInput: TileInput;
   decor: Record<GroundDecor, SpriteTex[]>;
   paths: Texture[];
+  /** Дороги и мосты по маске соседей (16 вариантов). */
+  roads: Texture[];
+  bridges: Texture[];
   ripples: Texture[];
   trees: Record<TreeKind, SpriteTex[]>;
   treeShadows: Record<TreeKind, SpriteTex[]>;
@@ -48,6 +54,10 @@ export interface TextureSet {
   citizenShadow: SpriteTex;
   bubble: SpriteTex;
   smoke: Texture;
+  /** Фонарь, свечение плафона и пятно света на земле (якорь — центр). */
+  lamp: SpriteTex;
+  lampGlow: SpriteTex;
+  lampPool: SpriteTex;
   cursorOk: Texture;
   cursorBad: Texture;
   /** Сколько спрайтов взято из арта, а сколько — заглушки. */
@@ -253,6 +263,16 @@ export async function createTextures(season: Season, grid: boolean): Promise<Tex
       // нет своих точек дыма у арта — берём из заглушки (положение трубы относительно якоря)
       const smoke = r.smoke ?? (r.art ? placeholderFor(p, `buildings/${id}/${st}`)?.smoke : undefined) ?? [];
       buildings[id][st] = { texture: r.tex, ox: r.ox, oy: r.oy, smoke };
+      if (st === 'done') {
+        const pc = r.px();
+        // 3 варианта рисунка горящих окон — дома одного типа светятся по-разному
+        const night: Texture[][] = [];
+        for (let seed = 1; seed <= 3; seed++) {
+          const g = windowGroupsPx(pc, WINDOW_GROUPS, seed);
+          if (g) night.push(g.map(own));
+        }
+        if (night.length) buildings[id][st].night = night;
+      }
       const shBase = buildingShadowPx(id, st);
       const sh = shBase && scaled(shBase);
       buildingShadows[id][st] = sh ? { texture: own(sh.pc), ox: sh.ox, oy: sh.oy } : null;
@@ -268,10 +288,15 @@ export async function createTextures(season: Season, grid: boolean): Promise<Tex
     ground, groundPx, decor,
     tileInput: { groundPx: groundPx.map((r) => r.map((a) => new Uint8ClampedArray(a))), foam: rgb(p.foam), wet: rgb(p.wetSand), shallow: rgb(p.water[2]) }, trees, treeShadows, buildings, buildingShadows, personas,
     paths: Array.from({ length: 16 }, (_, m) => sprite(`paths/path_${String(m).padStart(2, '0')}`).texture),
+    roads: Array.from({ length: 16 }, (_, m) => sprite(`roads/road_${String(m).padStart(2, '0')}`).texture),
+    bridges: Array.from({ length: 16 }, (_, m) => sprite(`roads/bridge_${String(m).padStart(2, '0')}`).texture),
     ripples: [0, 1, 2, 3].map((f) => sprite(`water/ripple_${f}`).texture),
     citizenShadow: { texture: own(cs.pc), ox: cs.ox, oy: cs.oy },
     bubble: sprite('fx/bubble'),
     smoke: sprite('fx/smoke').texture,
+    lamp: sprite('props/lamp'),
+    lampGlow: (() => { const d = scaled(lightBlobPx(7, 7, 0.9)); return { texture: own(d.pc), ox: d.ox, oy: d.oy }; })(),
+    lampPool: (() => { const d = scaled(lightBlobPx(26, 13, 0.55)); return { texture: own(d.pc), ox: d.ox, oy: d.oy }; })(),
     cursorOk: own(cursorPx('#ffffff')),
     cursorBad: own(cursorPx('#ff4040')),
     stats,

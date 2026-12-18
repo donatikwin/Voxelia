@@ -18,6 +18,10 @@ export class ChunkSource {
   private ready = new Map<string, ChunkResult>();
   private world: World | null = null;
   private tiles: TileInput | null = null;
+  /** Версия чанка: растёт при правке земли в нём, ответы со старой версией выбрасываются. */
+  private ver = new Map<string, number>();
+  /** Расчищенные клетки, влияющие на чанк (задаёт движок). */
+  clearedFor: (cx: number, cy: number) => string[] = () => [];
 
   constructor() {
     // пул потоков: ядер обычно 4–8, одно оставляем основному потоку
@@ -31,6 +35,7 @@ export class ChunkSource {
           const m = e.data;
           if (m.gen !== this.gen) return; // устаревший ответ (сменился мир или тайлы)
           const k = chunkKey(m.cx, m.cy);
+          if ((m.ver ?? 0) !== (this.ver.get(k) ?? 0)) return; // землю в чанке поменяли, пока он считался
           this.inFlight.delete(k);
           this.ready.set(k, { data: m.data, mix: m.mix });
         };
@@ -58,6 +63,7 @@ export class ChunkSource {
     this.gen++;
     this.inFlight.clear();
     this.ready.clear();
+    this.ver.clear();
     this.tiles = tiles;
     this.seed = seed;
     for (const w of this.workers) {
@@ -75,14 +81,24 @@ export class ChunkSource {
     const k = chunkKey(cx, cy);
     if (this.ready.has(k) || this.inFlight.has(k)) return true;
     if (!this.workers.length) {
-      const data = generateChunk(this.world!, cx, cy);
+      const data = generateChunk(this.world!, cx, cy, new Set(this.clearedFor(cx, cy)));
       this.ready.set(k, { data, mix: composeMixed(data, this.world!.seedNum, this.tiles!) });
       return true;
     }
     if (this.inFlight.size >= MAX_IN_FLIGHT * this.workers.length) return false;
     this.inFlight.add(k);
-    this.workers[this.rr++ % this.workers.length].postMessage({ type: 'chunk', gen: this.gen, cx, cy });
+    this.workers[this.rr++ % this.workers.length].postMessage({
+      type: 'chunk', gen: this.gen, ver: this.ver.get(k) ?? 0, cx, cy, cleared: this.clearedFor(cx, cy),
+    });
     return true;
+  }
+
+  /** Земля в чанке изменилась: забыть готовый и считающийся результат. */
+  invalidate(cx: number, cy: number) {
+    const k = chunkKey(cx, cy);
+    this.ver.set(k, (this.ver.get(k) ?? 0) + 1);
+    this.ready.delete(k);
+    this.inFlight.delete(k);
   }
 
   take(cx: number, cy: number): ChunkResult | undefined {

@@ -1,7 +1,7 @@
 import { Container } from 'pixi.js';
 
 /** Объект слоя с глубиной (см. buildingView.ts — как считается глубина). */
-type Depthed = Container & { __depth?: number };
+type Depthed = Container & { __depth?: number; __light?: boolean };
 
 /**
  * Слой объектов, упорядоченный по глубине ВРУЧНУЮ.
@@ -23,6 +23,17 @@ export class DepthLayer extends Container {
 
   static depthOf(o: Container) { return (o as Depthed).__depth ?? 0; }
 
+  /** Освещение (время суток): цвет-множитель для всех объектов слоя, кроме источников света. */
+  private shadeColor = 0xffffff;
+  setShade(color: number) {
+    if (color === this.shadeColor) return;
+    this.shadeColor = color;
+    for (const ch of this.children as Depthed[]) if (!ch.__light) ch.tint = color;
+  }
+
+  /** Пометить объект как источник света: ночь его не затемняет (окна, фонари). */
+  static markLight(o: Container) { (o as Depthed).__light = true; }
+
   /** Индекс, куда вставить объект с глубиной d (после всех с глубиной ≤ d). */
   private upperBound(d: number) {
     const ch = this.children as Depthed[];
@@ -34,6 +45,7 @@ export class DepthLayer extends Container {
   /** Добавить объект с глубиной d. */
   put<T extends Container>(o: T, d: number): T {
     (o as Depthed).__depth = d;
+    if (!(o as Depthed).__light) o.tint = this.shadeColor;
     if (o.parent === this) this.removeChild(o);
     this.addChildAt(o, this.upperBound(d));
     return o;
@@ -44,7 +56,11 @@ export class DepthLayer extends Container {
    * вставка по одному стоила бы O(n) на каждый — при отдалении это тысячи вставок.
    */
   putMany(items: [Container, number][]) {
-    for (const [o, d] of items) { (o as Depthed).__depth = d; this.addChild(o); }
+    for (const [o, d] of items) {
+      (o as Depthed).__depth = d;
+      if (!(o as Depthed).__light) o.tint = this.shadeColor;
+      this.addChild(o);
+    }
     const byDepth = (a: Depthed, b: Depthed) => (a.__depth ?? 0) - (b.__depth ?? 0);
     (this.children as Depthed[]).sort(byDepth); // стабильная сортировка: равные остаются в порядке вставки
     if (this.renderGroup) this.renderGroup.structureDidChange = true;

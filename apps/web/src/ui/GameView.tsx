@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { Engine, EngineOptions, HoverInfo, Stats } from '@/engine/engine';
-import DebugPanel, { infoText } from './DebugPanel';
+import DebugPanel, { infoText, viewText } from './DebugPanel';
 
 const DEFAULT_OPTIONS: EngineOptions = {
   seed: 'voxelia',
@@ -11,9 +11,17 @@ const DEFAULT_OPTIONS: EngineOptions = {
   chunkBorders: false,
   timeScale: 1,
   buildMode: null,
+  tool: null,
+  timeOfDay: null,
+  timelapse: 0,
 };
 
-export default function GameView() {
+/**
+ * view   — главная: город только для просмотра (клик по клетке — карточка с информацией);
+ * editor — редактор: все инструменты стройки и отладки. Позже — только после входа админа.
+ */
+export default function GameView({ mode = 'view' }: { mode?: 'view' | 'editor' }) {
+  const editor = mode === 'editor';
   const hostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<Engine | null>(null);
   const [opts, setOpts] = useState<EngineOptions>(DEFAULT_OPTIONS);
@@ -21,6 +29,8 @@ export default function GameView() {
   const [selected, setSelected] = useState<HoverInfo | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
   const [ready, setReady] = useState(false);
+  /** Режим съёмки (редактор): весь интерфейс скрыт, на экране только город. */
+  const [filming, setFilming] = useState(false);
   // телефон: панель отладки свёрнута, выбор клетки — карточкой снизу
   const [mobile, setMobile] = useState(false);
   useEffect(() => {
@@ -79,8 +89,10 @@ export default function GameView() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement) return;
-      if (e.key === 'Escape') update({ buildMode: null });
+      if (e.target instanceof HTMLInputElement || !editor) return;
+      if (filming) { if (e.key === 'Escape' || e.key === 'h' || e.key === 'р') setFilming(false); return; }
+      if (e.key === 'h' || e.key === 'р') { setFilming(true); return; }
+      if (e.key === 'Escape' && !engineRef.current?.cancelRoad()) update({ buildMode: null, tool: null });
       if (e.key === 'g') update({ grid: !opts.grid });
     };
     window.addEventListener('keydown', onKey);
@@ -91,12 +103,14 @@ export default function GameView() {
     <>
       <div ref={hostRef} className="game" />
       {!ready && <div className="loading">Строим мир…</div>}
+      {filming && <button className="btn film-exit" aria-label="Показать интерфейс" onClick={() => setFilming(false)}>👁</button>}
+      {!filming && <>
       {stats && (
         <div className="hud">
           <div className="hud-card"><small>Дома</small><b>{stats.houses}</b></div>
           <div className="hud-card"><small>Жильцы</small><b>{stats.citizens}</b></div>
           <div className="hud-card"><small>Казна</small><b>{stats.treasury.toLocaleString('ru-RU')}</b></div>
-          <div className="hud-card"><small>День</small><b>{stats.day}</b></div>
+          <div className="hud-card"><small>Время</small><b>{stats.clock}</b></div>
         </div>
       )}
       {ready && (
@@ -107,14 +121,20 @@ export default function GameView() {
           <button className="btn" aria-label="К дому" onClick={() => engineRef.current?.centerOnSpawn()}>⌂</button>
         </div>
       )}
-      {mobile && (hover ?? selected) && (
-        <div className="pick">
-          {infoText(hover ?? selected, opts.buildMode)}
-          {opts.buildMode && !(hover ?? selected)?.placeError && <><br /><b>Тапните ещё раз, чтобы построить</b></>}
-          <button className="btn close" aria-label="Закрыть" onClick={() => { engineRef.current?.clearSelection(); setSelected(null); setHover(null); if (opts.buildMode) update({ buildMode: null }); }}>✕</button>
+      {!editor && selected && (
+        <div className="pick view">
+          {viewText(selected)}
+          <button className="btn close" aria-label="Закрыть" onClick={() => { engineRef.current?.clearSelection(); setSelected(null); }}>✕</button>
         </div>
       )}
-      {ready && <DebugPanel
+      {editor && mobile && (hover ?? selected) && (
+        <div className="pick">
+          {infoText(hover ?? selected, opts.buildMode)}
+          {(opts.buildMode || opts.tool) && !(hover ?? selected)?.placeError && <><br /><b>Тапните ещё раз, чтобы {opts.buildMode ? 'построить' : 'применить'}</b></>}
+          <button className="btn close" aria-label="Закрыть" onClick={() => { engineRef.current?.clearSelection(); setSelected(null); setHover(null); if (opts.buildMode || opts.tool) update({ buildMode: null, tool: null }); }}>✕</button>
+        </div>
+      )}
+      {ready && editor && <DebugPanel
         defaultOpen={!mobile}
         opts={opts}
         stats={stats}
@@ -124,7 +144,9 @@ export default function GameView() {
         onAddFunds={() => engineRef.current?.addFunds(50_000)}
         onHome={() => engineRef.current?.centerOnSpawn()}
         onReloadSprites={() => engineRef.current?.reloadSprites()}
+        onFilm={() => setFilming(true)}
       />}
+      </>}
     </>
   );
 }

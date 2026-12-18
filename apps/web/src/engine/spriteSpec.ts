@@ -17,7 +17,7 @@ export type AnchorRule =
 
 export interface SpriteSpec {
   key: string;
-  group: 'ground' | 'paths' | 'decor' | 'water' | 'trees' | 'buildings' | 'citizens' | 'fx';
+  group: 'ground' | 'paths' | 'roads' | 'props' | 'decor' | 'water' | 'trees' | 'buildings' | 'citizens' | 'fx';
   anchor: AnchorRule;
   /** Точный размер, если он обязателен (тайлы, ширина зданий). */
   exact?: { w?: number; h?: number };
@@ -75,6 +75,16 @@ export function buildSpec(): SpriteSpec[] {
       key: `paths/path_${pad(m)}`, group: 'paths', anchor: 'tile', exact: { w: TILE_W, h: TILE_H },
       note: `Тропинка, маска соседей ${m} (биты: 1 — к верх-лево, 2 — к верх-право, 4 — к низ-право, 8 — к низ-лево). Прозрачный фон.`,
     });
+  for (let m = 0; m < 16; m++)
+    out.push({
+      key: `roads/road_${pad(m)}`, group: 'roads', anchor: 'tile', exact: { w: TILE_W, h: TILE_H },
+      note: `Дорога с тротуарами, маска соседей ${m} (биты как у тропинки). Асфальт тянется к граням с соседней дорогой, по остальным краям — поребрик и тротуар. Непрозрачный ромб.`,
+    });
+  for (let m = 0; m < 16; m++)
+    out.push({
+      key: `roads/bridge_${pad(m)}`, group: 'roads', anchor: 'tile', exact: { w: TILE_W, h: TILE_H },
+      note: `Мост над водой, маска соседей ${m}. Мост всегда прямой: настил вдоль оси с соседями (биты 1|4 — вдоль x, 2|8 — вдоль y), перила по бокам. Вода вокруг настила прозрачная.`,
+    });
   for (const d of DECOR_KINDS)
     for (let v = 0; v < 4; v++)
       out.push({ key: `decor/${d}_${v}`, group: 'decor', anchor: 'bottom-center', suggest: `до ${12 * PX}×${8 * PX}`, note: `Мелкий декор «${d}», вариант ${v + 1}. Плоский, лежит на земле.` });
@@ -106,6 +116,10 @@ export function buildSpec(): SpriteSpec[] {
         note: `ЗАПАСНОЙ житель (основной путь — персонажи в art/personas, см. ТЗ). ${dir === 'front' ? 'идёт к зрителю (вниз-вправо)' : 'идёт от зрителя (вверх-вправо)'}, ${f === 0 ? 'стоит' : `шаг, кадр ${f} из 4`}. Одежда и волосы — ключевыми цветами.`,
       });
   out.push({ key: 'fx/smoke', group: 'fx', anchor: 'center', optional: true, suggest: `${8 * PX}×${8 * PX}`, note: 'Облачко дыма, полупрозрачное.' });
+  out.push({
+    key: 'props/lamp', group: 'props', anchor: 'bottom-center', suggest: `≈${6 * PX}×${24 * PX}`,
+    note: 'Уличный фонарь: столб с плафоном наверху. Якорь — основание столба. Плафон — по центру в верхних 3 базовых пикселях: ночью движок кладёт туда свечение и пятно света на землю сам.',
+  });
   out.push({ key: 'fx/bubble', group: 'fx', anchor: 'bottom-center', optional: true, suggest: `${11 * PX}×${8 * PX}`, note: 'Облачко реплики «…» над головой жителя.' });
   return out;
 }

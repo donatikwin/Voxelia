@@ -100,6 +100,16 @@ export class Citizen {
 
   destroy() { this.sprite.destroy(); this.shadow.destroy(); this.bubble.destroy(); }
 
+  /** Здание снесли: житель теряет дом, бросает поход туда, а если был внутри — выходит. */
+  forgetBuilding(b: Building) {
+    if (this.home === b) this.home = null;
+    if (this.target === b) {
+      this.target = null;
+      if (this.state === 'walk') this.state = 'think';
+    }
+    if (this.state === 'inside' && this.door && this.door.x === doorTile(b).x && this.door.y === doorTile(b).y) this.timer = 0;
+  }
+
   update(dt: number, ctx: CrowdContext) {
     // если на клетку поставили здание — выходим к ближайшей свободной
     if (!Number.isFinite(ctx.cost(this.tileX, this.tileY)) && this.state !== 'walk') this.escape(ctx);

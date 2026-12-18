@@ -160,6 +160,65 @@ export function pathPx(p: Palette, mask: number): Drawn {
   return { pc, ox: 16, oy: 0 };
 }
 
+/**
+ * Дорога: асфальт в центре и рукава к граням с соседней дорогой, по остальным краям — поребрик и тротуар.
+ * Прямой участок (маска 5 или 10) — с пунктирной разметкой. Зимой по краям асфальта снег.
+ */
+export function roadPx(p: Palette, mask: number): Drawn {
+  const pc = new PixelCanvas(BW, BH);
+  const rnd = mulberry32(1300 + mask);
+  const A = 0.31; // полуширина асфальта
+  const arm = [mask & 1, mask & 2, mask & 4, mask & 8].map(Boolean); // к tx=0, ty=0, tx=1, ty=1
+  for (let py = 0; py < BH; py++)
+    for (let px = 0; px < BW; px++) {
+      const { tx, ty } = diamondUV(px, py, BW, BH);
+      if (tx < 0 || ty < 0 || tx >= 1 || ty >= 1) continue;
+      const cx = Math.abs(tx - 0.5), cy = Math.abs(ty - 0.5);
+      // расстояние «внутрь асфальта»: >0 — асфальт
+      let inside = Math.min(A - cx, A - cy);
+      if (arm[0] && tx < 0.5) inside = Math.max(inside, A - cy);
+      if (arm[2] && tx >= 0.5) inside = Math.max(inside, A - cy);
+      if (arm[1] && ty < 0.5) inside = Math.max(inside, A - cx);
+      if (arm[3] && ty >= 0.5) inside = Math.max(inside, A - cx);
+      if (inside > 0) {
+        let c = rnd() < 0.1 ? p.road[1] : p.road[0];
+        if (p.snow && inside < 0.06 && rnd() < 0.7) c = p.snow;
+        const dashX = mask === 5 && cy < 0.045 && frac(tx * 2 + 0.25) < 0.5;
+        const dashY = mask === 10 && cx < 0.045 && frac(ty * 2 + 0.25) < 0.5;
+        if (dashX || dashY) c = p.road[2];
+        pc.set(px, py, c);
+      } else if (inside > -0.06) {
+        pc.set(px, py, p.sidewalk[2]); // поребрик
+      } else {
+        // плитка: швы по сетке в координатах клетки
+        const seam = frac(tx * 4) < 0.12 || frac(ty * 4) < 0.12;
+        pc.set(px, py, seam ? p.sidewalk[1] : p.sidewalk[0]);
+      }
+    }
+  return { pc, ox: 16, oy: 0 };
+}
+
+/** Мост: прямой настил из досок поперёк хода, перила по бокам; вне настила — прозрачно (видна вода). */
+export function bridgePx(p: Palette, mask: number): Drawn {
+  const pc = new PixelCanvas(BW, BH);
+  const alongY = (mask & 10) !== 0 && (mask & 5) === 0;
+  const D = 0.36, R = 0.44; // полуширина настила и перил
+  for (let py = 0; py < BH; py++)
+    for (let px = 0; px < BW; px++) {
+      const { tx, ty } = diamondUV(px, py, BW, BH);
+      if (tx < 0 || ty < 0 || tx >= 1 || ty >= 1) continue;
+      const along = alongY ? ty : tx, across = Math.abs((alongY ? tx : ty) - 0.5);
+      if (across < D) {
+        const plank = frac(along * 5);
+        pc.set(px, py, plank < 0.18 ? p.bridge[1] : p.bridge[0]);
+      } else if (across < R) {
+        const post = frac(along * 2 + 0.25) < 0.22;
+        pc.set(px, py, post ? p.bridge[1] : p.bridge[2]);
+      }
+    }
+  return { pc, ox: 16, oy: 0 };
+}
+
 export function ripplePx(frame: number): Drawn {
   const pc = new PixelCanvas(9, 3);
   const c = '#e4f3fc';
@@ -640,6 +699,33 @@ export function bubblePx(): Drawn {
   return { pc, ox: 5, oy: 7 };
 }
 
+/** Фонарь: тонкий столб, перекладина, плафон; зимой — шапка снега. */
+export function lampPx(p: Palette): Drawn {
+  const W = 6, H = 24, pc = new PixelCanvas(W, H);
+  for (let y = 4; y < H; y++) { pc.set(2, y, p.lamp[0]); pc.set(3, y, p.lamp[1]); }
+  for (let x = 1; x <= 4; x++) pc.set(x, H - 1, p.lamp[1]); // основание
+  for (let x = 0; x < W; x++) pc.set(x, 3, p.lamp[1]);      // крышка плафона
+  for (let y = 0; y < 3; y++) for (let x = 1; x <= 4; x++) pc.set(x, y, y === 0 ? p.lamp[1] : p.lamp[2]);
+  if (p.snow) for (let x = 1; x <= 4; x++) pc.set(x, 0, p.snow);
+  return { pc, ox: 3, oy: H - 1 };
+}
+
+/**
+ * Свет фонаря: мягкий тёплый круг (rx×ry базовых пикселей) с альфой ступеньками — в духе пиксель-арта.
+ * Рисуется аддитивно поверх затемнённой сцены: один спрайт на фонарь, без дорогих источников света.
+ */
+export function lightBlobPx(rx: number, ry: number, peak: number): Drawn {
+  const w = rx * 2, h = ry * 2, pc = new PixelCanvas(w, h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const d = Math.hypot((x + 0.5 - rx) / rx, (y + 0.5 - ry) / ry);
+      if (d >= 1) continue;
+      const a = Math.round((1 - d) ** 1.6 * 5) / 5; // 5 ступенек яркости
+      if (a > 0) pc.set(x, y, '#ffcf7a', a * peak);
+    }
+  return { pc, ox: rx, oy: ry };
+}
+
 export function smokePx(): Drawn {
   const pc = new PixelCanvas(8, 8);
   for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
@@ -678,6 +764,7 @@ function basePlaceholder(p: Palette, key: string): Drawn | null {
   switch (group) {
     case 'ground': return groundTilePx(p, ['grass', 'dirt', 'sand', 'water'].indexOf(name.split('_')[0]), num(name));
     case 'paths': return pathPx(p, num(name));
+    case 'roads': return name.startsWith('bridge') ? bridgePx(p, num(name)) : roadPx(p, num(name));
     case 'decor': return decorPx(p, name.split('_')[0], num(name));
     case 'water': return ripplePx(num(name));
     case 'trees': {
@@ -691,6 +778,7 @@ function basePlaceholder(p: Palette, key: string): Drawn | null {
       return citizenPx(dir as CitizenDir, Number(f));
     }
     case 'fx': return name === 'smoke' ? smokePx() : bubblePx();
+    case 'props': return lampPx(p);
   }
   return null;
 }

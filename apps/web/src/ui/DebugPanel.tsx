@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { BUILDING_TYPES, type BuildingTypeId } from '@voxelia/world';
 import type { EngineOptions, HoverInfo, Stats } from '@/engine/engine';
+import { TOOL_LABEL, type Tool } from '@/engine/tools';
 
 interface Props {
   opts: EngineOptions;
@@ -13,6 +14,8 @@ interface Props {
   onAddFunds: () => void;
   onHome: () => void;
   onReloadSprites: () => void;
+  /** Режим съёмки: спрятать весь интерфейс. */
+  onFilm: () => void;
   /** Открыта ли панель при загрузке (на телефоне — свёрнута). */
   defaultOpen: boolean;
 }
@@ -25,11 +28,27 @@ export function infoText(hover: HoverInfo | null, buildMode: EngineOptions['buil
     `Земля: ${hover.ground}${hover.tree ? `, дерево: ${hover.tree}` : ''}${hover.path ? ', тропинка' : ''}`,
     hover.citizen ?? '',
     hover.building ? `${hover.building.name}: ${hover.building.stage}${hover.building.progress < 1 ? ` ${Math.floor(hover.building.progress * 100)}%` : ''}` : '',
-    hover.placeError ? `⛔ ${hover.placeError}` : buildMode ? '✅ Можно строить' : '',
+    hover.placeError ? `⛔ ${hover.placeError}` : hover.action ? `✅ ${hover.action}` : buildMode ? '✅ Можно строить' : '',
   ].filter(Boolean).join('\n');
 }
 
-export default function DebugPanel({ opts, stats, hover, onChange, onAddCitizen, onAddFunds, onHome, onReloadSprites, defaultOpen }: Props) {
+const GROUND_RU: Record<string, string> = { grass: 'Трава', dirt: 'Земля', sand: 'Песок', water: 'Вода' };
+
+/** Текст карточки на главной (просмотр): без координат и отладочных подробностей. */
+export function viewText(hover: HoverInfo | null) {
+  if (!hover) return '';
+  if (hover.building) {
+    const b = hover.building;
+    return `🏠 ${b.name}\n${b.progress < 1 ? `Строится: ${b.stage}, ${Math.floor(b.progress * 100)}%` : b.stage}`;
+  }
+  if (hover.citizen) return `🙂 ${hover.citizen}`;
+  const [g, ...rest] = hover.ground.split(' ');
+  const extra = rest.join(' ').replace('(расчищено)', '').trim();
+  return [`${GROUND_RU[g] ?? g}${extra ? ' ' + extra : ''}`, hover.tree ? `Дерево: ${hover.tree}` : '', hover.path ? 'Тропинка' : '']
+    .filter(Boolean).join('\n');
+}
+
+export default function DebugPanel({ opts, stats, hover, onChange, onAddCitizen, onAddFunds, onHome, onReloadSprites, onFilm, defaultOpen }: Props) {
   const [seed, setSeed] = useState(opts.seed);
   const [open, setOpen] = useState(defaultOpen);
 
@@ -63,8 +82,25 @@ export default function DebugPanel({ opts, stats, hover, onChange, onAddCitizen,
         <button className={opts.chunkBorders ? 'on' : ''} onClick={() => onChange({ chunkBorders: !opts.chunkBorders })}>Чанки</button>
       </div>
 
+      <label className="time">
+        Время суток: <b>{stats?.clock}</b>{opts.timeOfDay === null && !opts.timelapse ? ' (официальное, UTC+5)' : ` · официальное ${stats?.realClock ?? ''}`}
+        <input type="range" min={0} max={1439} step={1}
+          value={Math.round((opts.timelapse ? stats?.hour ?? 12 : opts.timeOfDay ?? stats?.hour ?? 12) * 60) % 1440}
+          onChange={(e) => onChange({ timeOfDay: Number(e.target.value) / 60 })} />
+      </label>
+      <div className="row">
+        <select value={opts.timelapse} onChange={(e) => onChange({ timelapse: Number(e.target.value) })} title="Таймлапс: только свет, стройка и симуляция идут как обычно">
+          <option value={0}>Таймлапс: выкл</option>
+          <option value={60}>Сутки за 24 мин</option>
+          <option value={360}>Сутки за 4 мин</option>
+          <option value={1440}>Сутки за 1 мин</option>
+        </select>
+        {(opts.timeOfDay !== null || opts.timelapse > 0) && <button onClick={() => onChange({ timeOfDay: null, timelapse: 0 })}>⟲ Реальное время</button>}
+        <button onClick={onFilm} title="Скрыть интерфейс для съёмки (H или Esc — вернуть)">🎬 Съёмка</button>
+      </div>
+
       <label>
-        Время
+        Стройка
         <select value={opts.timeScale} onChange={(e) => onChange({ timeScale: Number(e.target.value) })}>
           <option value={1}>×1 (реальное)</option>
           <option value={60}>×60</option>
@@ -75,8 +111,16 @@ export default function DebugPanel({ opts, stats, hover, onChange, onAddCitizen,
       <div className="row">
         {(Object.keys(BUILDING_TYPES) as BuildingTypeId[]).map((id) => (
           <button key={id} className={opts.buildMode === id ? 'on' : ''}
-            onClick={() => onChange({ buildMode: opts.buildMode === id ? null : id })}>
+            onClick={() => onChange({ buildMode: opts.buildMode === id ? null : id, tool: null })}>
             🏗 {BUILDING_TYPES[id].name} ({BUILDING_TYPES[id].cost.toLocaleString('ru-RU')})
+          </button>
+        ))}
+      </div>
+      <div className="row">
+        {(Object.keys(TOOL_LABEL) as Tool[]).map((t) => (
+          <button key={t} className={opts.tool === t ? 'on' : ''}
+            onClick={() => onChange({ tool: opts.tool === t ? null : t, buildMode: null })}>
+            {TOOL_LABEL[t]}
           </button>
         ))}
       </div>
@@ -98,7 +142,7 @@ export default function DebugPanel({ opts, stats, hover, onChange, onAddCitizen,
           {`FPS ${stats.fps} · зум ×${stats.zoom} · чанков ${stats.chunks} · деревьев ${stats.trees}`}
         </div>
       )}
-      <div className="hint hint-mouse">Тянуть — двигать карту · колесо — зум · клик — инфо / стройка · Esc — выйти из стройки</div>
+      <div className="hint hint-mouse">Тянуть — двигать карту · колесо — зум · клик — инфо / стройка · Esc — выйти из стройки и инструментов</div>
       <div className="hint hint-touch">Палец — двигать карту · два пальца — зум · двойной тап — ближе · тап — инфо · в стройке: тап — примерить, ещё тап — построить</div>
     </div>
   );

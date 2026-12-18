@@ -1,7 +1,7 @@
-import { G_DIRT, G_GRASS, G_SAND, G_WATER } from './constants';
-import { BUILDING_TYPES, doorTile, type Building } from './buildings';
+import { G_DIRT, G_GRASS, G_WATER } from './constants';
 import { tileKey } from './iso';
-import { isOccupied, type WorldEdits } from './placement';
+import { groundOf, isOccupied, type WorldEdits } from './placement';
+import { clearedGrass } from './cleared';
 import { sampleTile, treeAt, type World } from './world';
 
 export interface P { x: number; y: number }
@@ -76,8 +76,11 @@ class MinHeap {
   }
 }
 
-/** Кэш выборок клеток на время одного расчёта — шум не пересчитывается повторно. */
-export function tileCache(w: World) {
+/**
+ * Кэш выборок клеток — шум не пересчитывается повторно.
+ * С edits учитывает расчистку (проверяется при каждом обращении, поэтому кэш не устаревает).
+ */
+export function tileCache(w: World, edits?: WorldEdits) {
   const m = new Map<string, { ground: number; tree: boolean }>();
   return (x: number, y: number) => {
     const k = tileKey(x, y);
@@ -87,60 +90,60 @@ export function tileCache(w: World) {
       v = { ground, tree: !!treeAt(w, x, y, ground) };
       m.set(k, v);
     }
+    // расчищенная клетка — трава без дерева; «окружённая» расчисткой — трава, дерево (если было) остаётся
+    if (edits && clearedGrass(edits.cleared, x, y)) return { ground: G_GRASS, tree: v.tree && !edits.cleared.has(k) };
     return v;
   };
 }
 
-/**
- * Тропинки между зданиями — производные данные: вычисляются из зданий детерминированно,
- * в базе не хранятся. Каждый дом соединяется со своим ближайшим соседом (от входа ко входу).
- * Тропинка предпочитает уже протоптанные клетки, обходит воду, здания и по возможности лес.
- */
-export function computePaths(w: World, edits: WorldEdits): Set<string> {
-  const paths = new Set<string>();
-  const tile = tileCache(w);
-  const blds = [...edits.buildings].sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id));
+/** Цена клетки тропинки из казны. */
+export const PATH_COST = 20;
 
-  const cost = (x: number, y: number) => {
-    if (isOccupied(edits, x, y)) return Infinity;
-    const t = tile(x, y);
-    if (t.ground === G_WATER) return Infinity;
-    if (paths.has(tileKey(x, y))) return 0.35;
-    const treeHere = t.tree && !edits.removedTrees.has(tileKey(x, y));
-    if (treeHere) return 6;
-    return t.ground === G_DIRT ? 0.9 : t.ground === G_SAND ? 1.8 : 1;
-  };
-  const add = (p: P[] | null) => { if (p) for (const q of p) paths.add(tileKey(q.x, q.y)); };
+export type PathCheck = { ok: true; cost: number } | { ok: false; reason: string };
 
-  const linked = new Set<string>();
-  for (const a of blds) {
-    const da = doorTile(a);
-    add([da]);
-    let best: Building | null = null, bestD = Infinity;
-    for (const b of blds) {
-      if (b === a) continue;
-      const db = doorTile(b);
-      const d = Math.abs(da.x - db.x) + Math.abs(da.y - db.y);
-      if (d < bestD) { bestD = d; best = b; }
-    }
-    if (best && bestD <= 70) {
-      const key = [a.id, best.id].sort().join('|');
-      if (linked.has(key)) continue;
-      linked.add(key);
-      add(findPath(da, doorTile(best), cost, 6000, 0.35));
-    } else {
-      // одинокий дом: короткая тропка от крыльца
-      const t = BUILDING_TYPES[a.type];
-      const stub: P[] = [];
-      for (let i = 1; i <= 3; i++) {
-        const p = { x: da.x, y: da.y + i };
-        if (!Number.isFinite(cost(p.x, p.y))) break;
-        stub.push(p);
-      }
-      if (t) add(stub);
-    }
+/** Можно ли проложить тропинку по клетке: суша, не здание, не дорога. */
+export function canPlacePath(w: World, edits: WorldEdits, x: number, y: number): PathCheck {
+  if (!Number.isInteger(x) || !Number.isInteger(y)) return { ok: false, reason: 'Некорректные координаты' };
+  const k = tileKey(x, y);
+  if (edits.paths.has(k)) return { ok: false, reason: 'Здесь уже тропинка' };
+  if (edits.roads.has(k)) return { ok: false, reason: 'Здесь дорога' };
+  if (isOccupied(edits, x, y)) return { ok: false, reason: 'Здесь здание' };
+  if (groundOf(w, edits, x, y) === G_WATER) return { ok: false, reason: 'Вода — нужен мост (дорога)' };
+  return { ok: true, cost: PATH_COST };
+}
+
+export type PathPlan =
+  | { ok: true; tiles: P[]; cost: number }
+  | { ok: false; reason: string; at: P | null; tiles: P[] };
+
+/** Проверить линию тропинки целиком: уже проложенные клетки пропускаются, одна плохая — линия не строится. */
+export function planPath(w: World, edits: WorldEdits, line: P[]): PathPlan {
+  const tiles: P[] = [];
+  let cost = 0;
+  const seen = new Set<string>();
+  for (const p of line) {
+    const k = tileKey(p.x, p.y);
+    if (edits.paths.has(k) || seen.has(k)) continue;
+    const c = canPlacePath(w, edits, p.x, p.y);
+    if (!c.ok) return { ok: false, reason: c.reason, at: p, tiles };
+    seen.add(k);
+    tiles.push(p);
+    cost += c.cost;
   }
-  return paths;
+  if (!tiles.length) return { ok: false, reason: 'Здесь уже тропинка', at: null, tiles };
+  return { ok: true, tiles, cost };
+}
+
+/** Проложить проверенную линию. Деревья на ней вырубаются. */
+export function buildPath(w: World, edits: WorldEdits, line: P[]): PathPlan {
+  const plan = planPath(w, edits, line);
+  if (!plan.ok) return plan;
+  for (const p of plan.tiles) {
+    const k = tileKey(p.x, p.y);
+    edits.paths.add(k);
+    edits.removedTrees.add(k);
+  }
+  return plan;
 }
 
 /** Шаг вне тропинки втрое дороже: жители ходят по тропинкам, а не напрямик по траве. */
@@ -154,6 +157,7 @@ export function walkCost(w: World, edits: WorldEdits, paths: Set<string>, tile: 
   return (x: number, y: number) => {
     const k = tileKey(x, y);
     if (edits.occupied.has(k)) return Infinity;
+    if (edits.roads.has(k)) return 0.4; // тротуар (и на мосту тоже)
     if (paths.has(k)) return 0.5;
     const t = tile(x, y);
     if (t.ground !== G_GRASS && t.ground !== G_DIRT) return Infinity;

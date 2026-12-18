@@ -1,10 +1,13 @@
 import { Application, Container, CullerPlugin, Graphics, Sprite, TextureSource, extensions } from 'pixi.js';
 import {
-  BUILDING_TYPES, CHUNK, GROUND, HALF_W, STAGE_LABEL, chunkScreenBounds,
-  buildingAt, canPlace, chunkKey, computePaths, createWorld, emptyEdits, getStage, hash2,
-  neighborMask, placeBuilding, sampleTile, screenToTileF, tileCache, tileKey, tileToScreen, treeAt, walkCost,
+  BUILDING_TYPES, CHUNK, ambientLight, canPlaceLamp, dayOfYear, LAMP_COST, formatHour, localHour, placeLamp, windowLevels, GROUND, HALF_W, STAGE_LABEL, buildingAt, canClear, canPlace, chunkKey, chunkScreenBounds,
+  buildRoad, clearTile, clearedForChunk, clearedGrass, isBridge, planRoad, removeRoad, roadLine, type RoadPlan, buildPath, planPath, type PathPlan, createWorld, demolishBuilding, emptyEdits, generateChunk, getStage, groundOf, hash2,
+  neighborMask, placeBuilding, screenToTileF, tileCache, tileKey, tileToScreen, treeOn, walkCost,
   type BuildingTypeId, type World, type WorldEdits,
 } from '@voxelia/world';
+import { composeMixed } from './mixPixels';
+import { LampViews } from './lampView';
+import type { Tool } from './tools';
 import { createTextures, resetAtlasCache, type TextureSet } from './textures';
 import { LOD_SCALE, bakeGround, chunkRipples, makeTree, type LoadedChunk, type TreeView } from './chunks';
 import { ChunkSource, type ChunkResult } from './chunkSource';
@@ -26,7 +29,19 @@ export interface EngineOptions {
   timeScale: number;
   /** Тип здания в режиме стройки или null. */
   buildMode: BuildingTypeId | null;
+  /** Инструмент правки карты или null (одновременно со стройкой не включается). */
+  tool: Tool | null;
+  /**
+   * ВИЗУАЛЬНОЕ время суток вручную (часы 0..24) — для проверки освещения в редакторе; null — официальное время города.
+   * Только свет: стройка, экономика и симуляция всегда берут настоящее время.
+   */
+  timeOfDay: number | null;
+  /** Таймлапс для съёмки: во сколько раз быстрее идут визуальные сутки (0 — выкл). */
+  timelapse: number;
 }
+
+
+type ToolCheck = { ok: true; label: string; cost: number } | { ok: false; reason: string };
 
 export interface HoverInfo {
   x: number; y: number;
@@ -37,11 +52,19 @@ export interface HoverInfo {
   building: { name: string; stage: string; progress: number } | null;
   citizen: string | null;
   placeError: string | null;
+  /** Что сделает клик инструментом (с ценой), если можно. */
+  action: string | null;
 }
 
 export interface Stats {
   fps: number; zoom: number; chunks: number; trees: number;
   houses: number; citizens: number; treasury: number; day: number;
+  /** Визуальное время «ЧЧ:ММ» (в редакторе может отличаться от официального). */
+  clock: string;
+  /** Официальное время города «ЧЧ:ММ». */
+  realClock: string;
+  /** Визуальное время в часах (для ползунка). */
+  hour: number;
   /** Сколько спрайтов из арта (PNG) и сколько процедурных заглушек. */
   sprites: { art: number; placeholder: number };
   /** Доступные персонажи жителей. */
@@ -80,6 +103,18 @@ export class Engine {
   private groundLayer = new Container();
   private pathLayer = new Container();
   private rippleLayer = new Container();
+  /** Дороги и мосты — над рябью, под тенями и объектами. */
+  private roadLayer = new Container();
+  private roadSprites: Sprite[] = [];
+  /** Пятна света фонарей на земле: над землёй и тенями, под объектами; ночь их не затемняет. */
+  private poolLayer = new Container();
+  private lamps!: LampViews;
+  /** Начало прокладываемой дороги (первый клик) и, на телефоне, выбранный конец до подтверждения. */
+  private lineStart: { x: number; y: number } | null = null;
+  private lineEnd: { x: number; y: number } | null = null;
+  /** Предпросмотр линии дороги: рамки по клеткам. */
+  private roadPreview = new Container();
+  private linePlanCache: { key: string; plan: RoadPlan | PathPlan | null } = { key: '', plan: null };
   private shadowLayer = new Container();
   private overlayLayer = new Container();
   private objectLayer = new DepthLayer();
@@ -138,8 +173,9 @@ export class Engine {
     if (this.destroyed) { this.app.destroy(true); return; }
     parent.appendChild(this.app.canvas);
 
-    this.overlayLayer.addChild(this.cursor, this.chunkBorderG);
-    this.root.addChild(this.groundLayer, this.pathLayer, this.rippleLayer, this.shadowLayer, this.overlayLayer, this.objectLayer, this.fxLayer);
+    this.overlayLayer.addChild(this.roadPreview, this.cursor, this.chunkBorderG);
+    this.lamps = new LampViews(this.objectLayer, this.poolLayer);
+    this.root.addChild(this.groundLayer, this.pathLayer, this.rippleLayer, this.roadLayer, this.shadowLayer, this.poolLayer, this.overlayLayer, this.objectLayer, this.fxLayer);
     this.app.stage.addChild(this.root);
     this.ghost.alpha = 0.6;
 
@@ -148,6 +184,7 @@ export class Engine {
     const low = (navigator.hardwareConcurrency || 4) <= 4 || Math.min(this.app.screen.width, this.app.screen.height) < 600;
     this.budget = low ? BUDGET_LOW : BUDGET;
     this.source = new ChunkSource();
+    this.source.clearedFor = (cx, cy) => clearedForChunk(this.edits.cleared, cx, cy);
     this.resetWorld();
     await this.preloading;
     if (this.destroyed) return;
@@ -174,7 +211,16 @@ export class Engine {
     if (patch.seed !== undefined && patch.seed !== prev.seed) this.resetWorld();
     if ((patch.season && patch.season !== prev.season) || (patch.grid !== undefined && patch.grid !== prev.grid)) void this.rebuildTextures();
     if (patch.chunkBorders !== undefined) this.bordersDirty = true;
-    if (patch.buildMode !== undefined) this.lastHoverKey = '';
+    if (patch.timeOfDay !== undefined || patch.timelapse !== undefined) {
+      // таймлапс идёт от текущего визуального времени (или от выставленного ползунком)
+      const h = patch.timeOfDay !== undefined && patch.timeOfDay !== null ? patch.timeOfDay : this.hourNowWith(prev, Date.now());
+      this.lapse = { h0: h, t0: performance.now() };
+    }
+    this.lightAt = 0;
+    if (patch.buildMode !== undefined || patch.tool !== undefined) {
+      this.lastHoverKey = '';
+      this.lineStart = this.lineEnd = null;
+    }
   }
 
   /** Добавить жителя; personaId не задан — персонаж выбирается по весам из конфига. */
@@ -221,7 +267,7 @@ export class Engine {
 
     this.world = createWorld(this.opts.seed);
     this.edits = emptyEdits();
-    this.tile = tileCache(this.world);
+    this.tile = tileCache(this.world, this.edits);
     this.treasury = START_TREASURY;
     this.worldStart = Date.now();
     this.editsVersion++;
@@ -275,8 +321,9 @@ export class Engine {
     this.app.renderer.background.color = PALETTES[this.opts.season].grass[0];
     this.source.configure(this.opts.seed, this.tex.tileInput);
     this.preloading = this.preload();
-    for (const v of this.buildings.values()) v.setStage(this.tex, v.stage!);
+    for (const v of this.buildings.values()) { v.setStage(this.tex, v.stage!); v.setWindows(windowLevels(this.hour, this.dark, v.shift)); }
     for (const c of this.citizens) c.setTextures(this.tex);
+    this.lamps.reset();
     this.pathsVersion = -1;
     old.destroy();
   }
@@ -522,14 +569,14 @@ export class Engine {
         v = new BuildingView(b, this.objectLayer, this.shadowLayer, this.fxLayer);
         this.buildings.set(b.id, v);
       }
-      if (v.stage !== stage) v.setStage(this.tex, stage);
+      if (v.stage !== stage) { v.setStage(this.tex, stage); v.setWindows(windowLevels(this.hour, this.dark, v.shift)); }
       v.update(dt, this.tex);
     }
   }
 
-  /** Тропинки пересчитываются только при изменении зданий (не каждый кадр). */
+  /** Тропинки и дороги перерисовываются только после правок (не каждый кадр). */
   private refreshPaths() {
-    this.paths = computePaths(this.world, this.edits);
+    this.paths = this.edits.paths;
     this.pathsVersion = -1;
   }
 
@@ -546,8 +593,27 @@ export class Engine {
       this.pathLayer.addChild(s);
       this.pathSprites.push(s);
     }
+    for (const s of this.roadSprites) s.destroy();
+    this.roadSprites = [];
+    const road = (x: number, y: number) => this.edits.roads.has(tileKey(x, y));
+    for (const k of this.edits.roads) {
+      const [x, y] = k.split(',').map(Number);
+      const m = neighborMask(road, x, y);
+      const s = new Sprite(isBridge(this.world, this.edits, x, y) ? this.tex.bridges[m] : this.tex.roads[m]);
+      const p = tileToScreen(x, y);
+      s.position.set(p.sx - HALF_W, p.sy);
+      this.roadLayer.addChild(s);
+      this.roadSprites.push(s);
+    }
+    this.lamps.sync(this.edits, this.tex, this.dark);
     // деревья на тропинках не рисуем (их «вытоптали»)
     for (const [k, v] of this.trees) v.sprite.visible = v.shadow.visible = !this.paths.has(k);
+  }
+
+  /** Клик/второй тап по клетке в режиме стройки или инструмента. */
+  private applyAction(x: number, y: number) {
+    if (this.opts.buildMode) this.tryBuild(x, y);
+    else if (this.opts.tool) this.applyTool(this.opts.tool, x, y);
   }
 
   private tryBuild(x: number, y: number) {
@@ -562,6 +628,155 @@ export class Engine {
     this.editsVersion++;
     this.refreshPaths();
     this.lastHoverKey = '';
+  }
+
+  /** Инструмент «линией» (дорога, тропинка) или null. */
+  private lineTool(): 'road' | 'path' | null {
+    const t = this.opts.tool;
+    return !this.opts.buildMode && (t === 'road' || t === 'path') ? t : null;
+  }
+
+  /** План линии от начала до клетки (кэш по ключу — считается при смене клетки, не каждый кадр). */
+  private linePlan(kind: 'road' | 'path', x: number, y: number): RoadPlan | PathPlan | null {
+    const a = this.lineStart;
+    if (!a) return null;
+    const key = `${kind}:${a.x},${a.y}>${x},${y}@${this.editsVersion}`;
+    if (this.linePlanCache.key !== key) {
+      const line = roadLine(a, { x, y });
+      this.linePlanCache = { key, plan: kind === 'road' ? planRoad(this.world, this.edits, line) : planPath(this.world, this.edits, line) };
+    }
+    return this.linePlanCache.plan;
+  }
+
+  private toolCheck(tool: Tool, x: number, y: number): ToolCheck {
+    if (tool === 'road' || tool === 'path') {
+      const name = tool === 'road' ? 'дороги' : 'тропинки';
+      if (!this.lineStart) {
+        const c = tool === 'road' ? planRoad(this.world, this.edits, [{ x, y }]) : planPath(this.world, this.edits, [{ x, y }]);
+        if (!c.ok && !c.reason.startsWith('Здесь уже')) return c;
+        return { ok: true, label: `Начало ${name} — кликните в конце`, cost: 0 };
+      }
+      const plan = this.linePlan(tool, x, y)!;
+      if (!plan.ok) return plan;
+      if (this.treasury < plan.cost) return { ok: false, reason: 'Не хватает денег в казне' };
+      const n = plan.tiles.length;
+      const br = 'bridges' in plan && plan.bridges ? `, из них мост ${plan.bridges}` : '';
+      return { ok: true, label: `${tool === 'road' ? 'Дорога' : 'Тропинка'}: ${n} кл.${br}`, cost: plan.cost };
+    }
+    if (tool === 'lamp') {
+      const c = canPlaceLamp(this.world, this.edits, x, y);
+      if (!c.ok) return c;
+      if (this.treasury < c.cost) return { ok: false, reason: 'Не хватает денег в казне' };
+      return { ok: true, label: 'Поставить фонарь', cost: c.cost };
+    }
+    if (tool === 'clear') {
+      const c = canClear(this.world, this.edits, x, y, this.paths);
+      if (!c.ok) return c;
+      if (this.treasury < c.cost) return { ok: false, reason: 'Не хватает денег в казне' };
+      return { ok: true, label: c.label, cost: c.cost };
+    }
+    if (tool === 'demolish') {
+      const b = buildingAt(this.edits, x, y);
+      if (b) return { ok: true, label: `Снести: ${BUILDING_TYPES[b.type].name}`, cost: 0 };
+      if (this.edits.roads.has(tileKey(x, y)))
+        return { ok: true, label: isBridge(this.world, this.edits, x, y) ? 'Разобрать мост' : 'Убрать дорогу', cost: 0 };
+      if (this.edits.paths.has(tileKey(x, y))) return { ok: true, label: 'Убрать тропинку', cost: 0 };
+      if (this.edits.lamps.has(tileKey(x, y))) return { ok: true, label: 'Убрать фонарь', cost: 0 };
+      return { ok: false, reason: 'Здесь нечего сносить' };
+    }
+    return { ok: false, reason: 'Неизвестный инструмент' };
+  }
+
+  private applyTool(tool: Tool, x: number, y: number) {
+    if (tool === 'road' || tool === 'path') { this.lineClick(tool, x, y); return; }
+    if (!this.toolCheck(tool, x, y).ok) return;
+    const k = tileKey(x, y);
+    if (tool === 'lamp') {
+      const cost = LAMP_COST;
+      if (!placeLamp(this.world, this.edits, x, y)) return;
+      this.treasury -= cost;
+      this.removeTree(k);
+    } else if (tool === 'clear') {
+      const c = clearTile(this.world, this.edits, x, y, this.paths);
+      if (!c.ok) return;
+      this.treasury -= c.cost;
+      if (c.kind === 'tree') this.removeTree(k);
+      else this.rebuildTerrainAround(x, y);
+    } else if (tool === 'demolish') {
+      const b = buildingAt(this.edits, x, y);
+      if (!b) {
+        if (this.edits.lamps.has(k)) this.edits.lamps.delete(k);
+        else if (!removeRoad(this.world, this.edits, x, y).length) this.edits.paths.delete(k);
+      }
+      else if (!demolishBuilding(this.edits, b.id)) return;
+      else {
+      this.buildings.get(b.id)?.clear();
+      this.buildings.delete(b.id);
+      for (const c of this.citizens) c.forgetBuilding(b);
+      }
+    }
+    this.editsVersion++;
+    this.refreshPaths();
+    this.lastHoverKey = '';
+  }
+
+  /**
+   * Клик дорогой: первый — начало, второй — конец, строится линия «Г».
+   * На телефоне (нет наведения) конец сначала показывается, строится третьим тапом по нему же.
+   */
+  private lineClick(kind: 'road' | 'path', x: number, y: number, touch = false) {
+    if (!this.lineStart) {
+      if (this.toolCheck(kind, x, y).ok) this.lineStart = { x, y };
+      this.lastHoverKey = '';
+      return;
+    }
+    if (touch && !(this.lineEnd && this.lineEnd.x === x && this.lineEnd.y === y)) {
+      this.lineEnd = { x, y };
+      this.lastHoverKey = '';
+      return;
+    }
+    if (!this.toolCheck(kind, x, y).ok) return;
+    const line = roadLine(this.lineStart, { x, y });
+    const plan = kind === 'road' ? buildRoad(this.world, this.edits, line) : buildPath(this.world, this.edits, line);
+    if (!plan.ok) return;
+    this.treasury -= plan.cost;
+    for (const p of plan.tiles) this.removeTree(tileKey(p.x, p.y));
+    this.lineStart = this.lineEnd = null;
+    this.editsVersion++;
+    this.refreshPaths();
+    this.lastHoverKey = '';
+  }
+
+  /** Отменить начатую дорогу (Esc/правый клик). true — было что отменять. */
+  cancelRoad() {
+    if (!this.lineStart) return false;
+    this.lineStart = this.lineEnd = null;
+    this.lastHoverKey = '';
+    return true;
+  }
+
+  /**
+   * Земля в клетке изменилась: перегенерировать чанки, которых она касается
+   * (клетка на краю чанка влияет и на соседний — у них общие углы берега).
+   * Считаем сразу в основном потоке: это 1–4 чанка, и старая картинка не должна мелькнуть.
+   */
+  private rebuildTerrainAround(x: number, y: number) {
+    const keys = new Set<string>();
+    for (let j = -2; j <= 2; j++)
+      for (let i = -2; i <= 2; i++) keys.add(chunkKey(Math.floor((x + i) / CHUNK), Math.floor((y + j) / CHUNK)));
+    for (const key of keys) {
+      const [cx, cy] = key.split(',').map(Number);
+      this.source.invalidate(cx, cy);
+      const c = this.chunks.get(key);
+      if (!c) continue;
+      const full = !!c.full;
+      this.unloadChunk(key);
+      const data = generateChunk(this.world, cx, cy, new Set(clearedForChunk(this.edits.cleared, cx, cy)));
+      this.loadChunk({ data, mix: composeMixed(data, this.world.seedNum, this.tex.tileInput) }, full);
+    }
+    // деревья и рябь пересозданных чанков — на следующем кадре
+    this.chunkWork = true;
+    this.lastCamKey = '';
   }
 
   private placeError(type: BuildingTypeId, x: number, y: number): string | null {
@@ -706,10 +921,17 @@ export class Engine {
       if (e.pointerType !== 'mouse') {
         const dbl = now - lastTap.t < 300 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 30;
         lastTap = { t: dbl ? 0 : now, x: p.x, y: p.y };
-        if (dbl && !this.opts.buildMode) { this.zoomStep(1, p.x, p.y); return; }
-        if (this.opts.buildMode) {
+        const acting = !!(this.opts.buildMode || this.opts.tool);
+        if (dbl && !acting) { this.zoomStep(1, p.x, p.y); return; }
+        const lt = this.lineTool();
+        if (lt) {
+          this.touchPick = this.screenToWorld(p.x, p.y);
+          this.lineClick(lt, tile.x, tile.y, true);
+          return;
+        }
+        if (acting) {
           const same = this.touchPick && tileKey(...this.pickTile()) === tileKey(tile.x, tile.y);
-          if (same) this.tryBuild(tile.x, tile.y);
+          if (same) this.applyAction(tile.x, tile.y);
           else this.touchPick = this.screenToWorld(p.x, p.y);
           return;
         }
@@ -717,7 +939,7 @@ export class Engine {
         this.onSelect(this.describe(tile.x, tile.y));
         return;
       }
-      if (this.opts.buildMode) this.tryBuild(tile.x, tile.y);
+      if (this.opts.buildMode || this.opts.tool) this.applyAction(tile.x, tile.y);
       else this.onSelect(this.describe(tile.x, tile.y));
     };
 
@@ -837,6 +1059,7 @@ export class Engine {
     };
     for (const c of this.citizens) c.update(dt, ctx);
     this.animateRipples();
+    this.updateLighting(now);
     this.updateCursor();
 
     this.statsTimer -= dt;
@@ -851,11 +1074,58 @@ export class Engine {
         citizens: this.citizens.length,
         treasury: this.treasury,
         day: 1 + Math.floor(((now - this.worldStart) * this.opts.timeScale) / 86_400_000),
+        clock: formatHour(this.hourNow(now)),
+        realClock: formatHour(localHour(now)),
+        hour: this.hourNow(now),
         sprites: this.tex.stats,
         personas: this.tex.personas.map((p) => ({ id: p.id, name: p.name })),
       });
       if (this.hoverTile) this.lastHoverKey = '';
     }
+  }
+
+  /** Визуальное время в часах: таймлапс → ручное → официальное. */
+  private hourNow(now: number) { return this.hourNowWith(this.opts, now); }
+  private hourNowWith(o: EngineOptions, now: number) {
+    if (o.timelapse > 0) return (((this.lapse.h0 + ((performance.now() - this.lapse.t0) / 3_600_000) * o.timelapse) % 24) + 24) % 24;
+    return o.timeOfDay ?? localHour(now);
+  }
+  private lapse = { h0: 0, t0: 0 };
+
+  /** Когда последний раз применялось освещение (performance.now, мс); 0 — применить сразу. */
+  private lightAt = 0;
+  private shadeKey = -1;
+  /** Текущая темнота (0 день … 1 ночь) — для новых фонарей и домов. */
+  private dark = 0;
+  /** Текущие уровни групп окон по домам. */
+  private hour = 12;
+
+  /**
+   * Освещение по времени суток (не чаще 10 раз в секунду — на телефоне перекраска тысяч деревьев не бесплатна):
+   * цвет окружения из ambientLight (тинт слоёв и объектов, не чёрный оверлей),
+   * окна — группами по расписанию windowLevels, фонари — по lampLevel.
+   * Все расчёты детерминированы: у всех зрителей в один момент одинаково.
+   */
+  private updateLighting(now: number) {
+    const t = performance.now();
+    if (t - this.lightAt < 100) return;
+    this.lightAt = t;
+    const hour = this.hourNow(now);
+    const amb = ambientLight(hour, dayOfYear(now));
+    const ch = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)));
+    const color = (ch(amb.r) << 16) | (ch(amb.g) << 8) | ch(amb.b);
+    if (color !== this.shadeKey) {
+      this.shadeKey = color;
+      for (const l of [this.groundLayer, this.pathLayer, this.rippleLayer, this.roadLayer, this.shadowLayer, this.fxLayer]) l.tint = color;
+      this.objectLayer.setShade(color);
+      const bg = PALETTES[this.opts.season].grass[0];
+      const bc = parseInt(bg.slice(1), 16);
+      this.app.renderer.background.color = (ch(((bc >> 16) & 255) / 255 * amb.r) << 16) | (ch(((bc >> 8) & 255) / 255 * amb.g) << 8) | ch((bc & 255) / 255 * amb.b);
+    }
+    this.dark = amb.dark;
+    this.hour = hour;
+    for (const v of this.buildings.values()) v.setWindows(windowLevels(hour, amb.dark, v.shift));
+    this.lamps.setDark(amb.dark);
   }
 
   /** Рябь: короткий цикл из 4 кадров, потом пауза; фаза у каждой своя. */
@@ -897,22 +1167,44 @@ export class Engine {
     } else {
       if (this.ghost.parent) this.ghost.removeFromParent();
       this.cursor.visible = true;
-      this.cursor.texture = this.tex.cursorOk;
       this.cursor.position.set(p.sx - HALF_W, p.sy);
     }
 
-    const key = `${x},${y},${type}`;
+    const key = `${x},${y},${type},${this.opts.tool},${this.editsVersion}`;
     if (key !== this.lastHoverKey) {
       this.lastHoverKey = key;
-      this.onHover(this.describe(x, y));
+      this.drawRoadPreview(x, y);
+      const info = this.describe(x, y);
+      // красная рамка — инструмент здесь не сработает (проверка только при смене клетки, не каждый кадр)
+      this.cursor.texture = this.opts.tool && info.placeError ? this.tex.cursorBad : this.tex.cursorOk;
+      this.onHover(info);
+    }
+  }
+
+  /** Рамки по клеткам будущей дороги: белые — можно, красная — первая клетка, где нельзя. */
+  private drawRoadPreview(x: number, y: number) {
+    const pv = this.roadPreview;
+    for (const c of pv.removeChildren()) c.destroy();
+    const kind = this.lineTool();
+    if (!kind || !this.lineStart) return;
+    const end = this.lineEnd ?? { x, y };
+    const plan = this.linePlan(kind, end.x, end.y);
+    const line = roadLine(this.lineStart, end);
+    const bad = plan && !plan.ok ? plan.at : null;
+    const poor = !!plan && plan.ok && this.treasury < plan.cost;
+    for (const t of line) {
+      const s = new Sprite(poor || (bad && bad.x === t.x && bad.y === t.y) ? this.tex.cursorBad : this.tex.cursorOk);
+      const p = tileToScreen(t.x, t.y);
+      s.position.set(p.sx - HALF_W, p.sy);
+      s.alpha = bad && !(bad.x === t.x && bad.y === t.y) ? 0.45 : 1;
+      pv.addChild(s);
     }
   }
 
   private describe(x: number, y: number): HoverInfo {
-    const s = sampleTile(this.world, x, y);
     const key = tileKey(x, y);
     const onPath = this.paths.has(key);
-    const tree = this.edits.removedTrees.has(key) || onPath ? null : treeAt(this.world, x, y, s.ground);
+    const tree = onPath ? null : treeOn(this.world, this.edits, x, y);
     const b = buildingAt(this.edits, x, y);
     let building: HoverInfo['building'] = null;
     if (b) {
@@ -922,14 +1214,23 @@ export class Engine {
     const cit = this.citizens.find((c) => c.tileX === x && c.tileY === y);
     return {
       x, y,
-      ground: GROUND[s.ground],
+      ground: GROUND[groundOf(this.world, this.edits, x, y)] + (clearedGrass(this.edits.cleared, x, y) ? ' (расчищено)' : '')
+        + (this.edits.roads.has(key) ? (isBridge(this.world, this.edits, x, y) ? ' · мост' : ' · дорога') : ''),
       chunk: `${Math.floor(x / CHUNK)},${Math.floor(y / CHUNK)}`,
       tree: tree ? tree.kind : null,
       path: onPath,
       building,
       citizen: cit ? `${cit.personaName} #${cit.id}: ${cit.state === 'walk' ? GOAL_LABEL[cit.goal] : cit.partner ? 'болтает' : 'стоит'}` : null,
-      placeError: this.opts.buildMode ? this.placeError(this.opts.buildMode, x, y) : null,
+      ...this.actionInfo(x, y),
     };
+  }
+
+  private actionInfo(x: number, y: number): Pick<HoverInfo, 'placeError' | 'action'> {
+    if (this.opts.buildMode) return { placeError: this.placeError(this.opts.buildMode, x, y), action: null };
+    if (!this.opts.tool) return { placeError: null, action: null };
+    const c = this.toolCheck(this.opts.tool, x, y);
+    if (!c.ok) return { placeError: c.reason, action: null };
+    return { placeError: null, action: c.cost ? `${c.label} — ${c.cost.toLocaleString('ru-RU')}` : c.label };
   }
 }
 
