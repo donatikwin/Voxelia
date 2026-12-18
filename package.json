@@ -1,0 +1,15 @@
+{
+  "name": "voxelia",
+  "private": true,
+  "packageManager": "pnpm@10.28.0",
+  "scripts": {
+    "dev": "pnpm --filter @voxelia/web dev",
+    "build": "pnpm --filter @voxelia/web build",
+    "typecheck": "pnpm -r typecheck",
+    "sprites": "pnpm --filter @voxelia/web sprites",
+    "sprites:watch": "pnpm --filter @voxelia/web sprites:watch",
+    "sprites:templates": "pnpm --filter @voxelia/web sprites:templates",
+    "persona:add": "pnpm --filter @voxelia/web persona:add",
+    "worker": "pnpm --filter @voxelia/web worker"
+  }
+}

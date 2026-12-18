@@ -1,0 +1,16 @@
+{
+  "defaults": {
+    "recolor": true,
+    "frameMs": 110,
+    "removeShadow": true
+  },
+  "personas": {
+    "woman": {
+      "name": "Женщина"
+    },
+    "man": {
+      "name": "Мужчина",
+      "height": 30
+    }
+  }
+}

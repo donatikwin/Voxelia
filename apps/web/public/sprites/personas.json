@@ -1,0 +1,56 @@
+{
+ "personas": [
+  {
+   "id": "woman",
+   "name": "Женщина",
+   "weight": 1,
+   "recolor": true,
+   "frameMs": 110,
+   "seasons": {
+    "summer": {
+     "idle": [
+      "south",
+      "south-east",
+      "east",
+      "north-east",
+      "north",
+      "north-west",
+      "west",
+      "south-west"
+     ],
+     "walk": {
+      "south": 6,
+      "south-east": 6,
+      "north-east": 6
+     }
+    }
+   }
+  },
+  {
+   "id": "man",
+   "name": "Мужчина",
+   "weight": 1,
+   "recolor": true,
+   "frameMs": 110,
+   "seasons": {
+    "summer": {
+     "idle": [
+      "south",
+      "south-east",
+      "east",
+      "north-east",
+      "north",
+      "north-west",
+      "west",
+      "south-west"
+     ],
+     "walk": {
+      "south-east": 6,
+      "south": 6,
+      "north-east": 6
+     }
+    }
+   }
+  }
+ ]
+}

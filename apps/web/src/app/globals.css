@@ -1,0 +1,92 @@
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; height: 100%; overflow: hidden; background: #2d4a22;
+  /* без «резинки», обновления страницы свайпом вниз и системного зума — жесты забирает карта */
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+}
+body { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; color: #f4ecd8; }
+canvas { display: block; image-rendering: pixelated; }
+
+.game {
+  position: fixed; inset: 0;
+  touch-action: none;           /* иначе браузер сам скроллит/зумит страницу и pointermove не приходят */
+  user-select: none; -webkit-user-select: none;
+  -webkit-touch-callout: none;  /* без меню «сохранить картинку» по долгому тапу */
+  -webkit-tap-highlight-color: transparent;
+}
+.game canvas { touch-action: none; }
+
+/* ---------- верхняя панель ---------- */
+.hud {
+  position: fixed; top: calc(12px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+  display: flex; gap: 8px; pointer-events: none;
+}
+.hud-card { background: #2a1d16ee; border: 2px solid #120c09; box-shadow: inset 0 0 0 2px #6b4a2f; padding: 6px 12px; min-width: 110px; }
+.hud-card small { display: block; font-size: 10px; letter-spacing: 1px; color: #d9b98c; text-transform: uppercase; }
+.hud-card b { font-size: 18px; }
+
+/* ---------- кнопки зума ---------- */
+.zoom {
+  position: fixed; right: calc(12px + env(safe-area-inset-right)); bottom: calc(12px + env(safe-area-inset-bottom));
+  display: flex; flex-direction: column; gap: 6px;
+}
+.btn {
+  width: 44px; height: 44px; display: grid; place-items: center;
+  background: #3b2a1e; color: #ffe9c0; border: 2px solid #120c09; box-shadow: inset 0 0 0 2px #7a5536;
+  font: inherit; font-size: 20px; line-height: 1; cursor: pointer; padding: 0;
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none;
+}
+.btn:active { background: #5a3f2b; }
+.btn:disabled { opacity: 0.45; cursor: default; }
+.zoom .level { text-align: center; font-size: 11px; color: #ffe9c0; text-shadow: 0 1px 0 #000; }
+
+/* ---------- отладка ---------- */
+.debug {
+  position: fixed; top: 12px; left: 12px; width: 260px; max-height: calc(100% - 24px); overflow: auto;
+  background: #14110fe6; border: 2px solid #000; padding: 10px; font-size: 12px; line-height: 1.5;
+}
+.debug-toggle { position: fixed; top: calc(12px + env(safe-area-inset-top)); left: calc(12px + env(safe-area-inset-left)); }
+.debug h3 { margin: 0 0 6px; font-size: 13px; color: #ffd27a; }
+.debug label { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
+.debug input[type='text'] { flex: 1; min-width: 0; background: #000; color: #fff; border: 1px solid #555; padding: 3px 5px; font: inherit; }
+.debug select { background: #000; color: #fff; border: 1px solid #555; font: inherit; }
+.debug button { background: #3b2a1e; color: #ffe9c0; border: 1px solid #000; box-shadow: inset 0 0 0 1px #7a5536; padding: 3px 8px; font: inherit; cursor: pointer; }
+.debug button.on { background: #6b8f2e; }
+.debug .row { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+.debug .info { margin-top: 6px; padding-top: 6px; border-top: 1px solid #333; color: #cfc6b3; white-space: pre-line; }
+.debug .hint { color: #8a8273; font-size: 11px; margin-top: 6px; }
+.hint-touch { display: none; }
+
+/* ---------- карточка выбранной клетки (телефон) ---------- */
+.pick {
+  position: fixed; left: calc(12px + env(safe-area-inset-left)); right: calc(68px + env(safe-area-inset-right));
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  background: #2a1d16f2; border: 2px solid #120c09; box-shadow: inset 0 0 0 2px #6b4a2f;
+  padding: 8px 40px 8px 10px; font-size: 12px; line-height: 1.45; white-space: pre-line; display: none;
+}
+.pick .close { position: absolute; top: 4px; right: 4px; width: 32px; height: 32px; font-size: 16px; }
+.pick b { color: #ffd27a; }
+
+.loading { position: fixed; inset: 0; display: grid; place-items: center; background: #5e9e3e; color: #fff8e6; font-size: 20px; letter-spacing: 1px; text-shadow: 0 2px 0 #2a4a1a; }
+
+/* ---------- телефон ---------- */
+@media (max-width: 640px), (pointer: coarse) and (max-height: 500px) {
+  .hud { gap: 4px; left: calc(64px + env(safe-area-inset-left)); right: calc(8px + env(safe-area-inset-right)); transform: none; }
+  .hud-card { flex: 1; min-width: 0; padding: 4px 6px; box-shadow: inset 0 0 0 1px #6b4a2f; }
+  .hud-card small { font-size: 9px; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hud-card b { font-size: 14px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* отладка — шторка снизу */
+  .debug {
+    top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 62%;
+    padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); font-size: 13px;
+    border-width: 2px 0 0; z-index: 5; background: #14110f; box-shadow: 0 -6px 0 #0006;
+  }
+  .debug button { padding: 7px 10px; }
+  .debug input[type='text'], .debug select { font-size: 16px; padding: 6px; } /* <16px — iOS зумит страницу при фокусе */
+  .hint-mouse { display: none; }
+  .hint-touch { display: block; }
+  .pick { display: block; }
+  .debug .info.hover { display: none; }
+}

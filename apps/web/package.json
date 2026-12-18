@@ -1,0 +1,34 @@
+{
+  "name": "@voxelia/web",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently -k -n sprites,worker,next -c yellow,magenta,blue \"tsx scripts/sprites.ts watch\" \"tsx scripts/worker.ts watch\" \"next dev\"",
+    "build": "pnpm sprites && pnpm worker && next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "sprites": "tsx scripts/sprites.ts build",
+    "sprites:watch": "tsx scripts/sprites.ts watch",
+    "sprites:templates": "tsx scripts/sprites.ts templates",
+    "persona:add": "tsx scripts/persona-add.ts",
+    "worker": "tsx scripts/worker.ts"
+  },
+  "dependencies": {
+    "@voxelia/world": "workspace:*",
+    "next": "^16.5.2",
+    "pixi.js": "^8.23.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@types/pngjs": "^6.0.5",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "concurrently": "^10.1.0",
+    "esbuild": "^0.25.12",
+    "pngjs": "^7.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0"
+  }
+}
