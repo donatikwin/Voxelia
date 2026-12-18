@@ -11,15 +11,20 @@
     "sprites:watch": "tsx scripts/sprites.ts watch",
     "sprites:templates": "tsx scripts/sprites.ts templates",
     "persona:add": "tsx scripts/persona-add.ts",
-    "worker": "tsx scripts/worker.ts"
+    "worker": "tsx scripts/worker.ts",
+    "admin": "tsx scripts/admin.ts",
+    "security:test": "tsx --conditions=react-server scripts/security-test.ts",
+    "lights:draft": "tsx scripts/lights-draft.ts"
   },
   "dependencies": {
+    "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.120.1",
     "@voxelia/world": "workspace:*",
     "next": "^16.5.2",
     "pixi.js": "^8.23.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "server-only": "^0.0.1"
   },
   "devDependencies": {
     "@types/node": "^22",

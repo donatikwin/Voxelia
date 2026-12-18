@@ -108,6 +108,16 @@ export function buildSpec(): SpriteSpec[] {
         suggest: `${s.w}×(${s.base} + высота)`,
         note: `${t.name}, стадия «${st}». Основание ${t.w}×${t.h} клеток. Ширина ровно ${s.w} px (ромб основания ${s.w - 2 * BUILDING_MARGIN} px + по ${BUILDING_MARGIN} px полей); нижний угол ромба — на нижней строке картинки.`,
       });
+    out.push({
+      key: `buildings/${type}/done_night`, group: 'buildings', anchor: 'building', exact: { w: s.w }, optional: true,
+      suggest: 'ровно как done.png',
+      note: `${t.name} ночью: тот же done.png пиксель в пиксель, но стёкла окон перекрашены в горящие. Движок берёт только изменённые пиксели (в пределах done_lights.png, если она есть) и рисует их тёплым слоем поверх дома.`,
+    });
+    out.push({
+      key: `buildings/${type}/done_lights`, group: 'buildings', anchor: 'building', exact: { w: s.w }, optional: true,
+      suggest: 'ровно как done.png',
+      note: `${t.name}: маска окон для ночного света. Того же размера, что done.png: закрашены ТОЛЬКО стёкла окон (белым; темнее — свет слабее, так можно оставить переплёт), всё остальное прозрачно. Каждое отдельное пятно — одно окно, окна загораются вразнобой. Черновик: pnpm lights:draft. Нет файла — движок ищет стёкла по цвету сам (хуже).`,
+    });
   }
   for (const dir of CITIZEN_DIRS)
     for (let f = 0; f < CITIZEN_FRAMES; f++)

@@ -18,3 +18,6 @@ package-lock.json
 .claude/settings.local.json
 # Supabase CLI
 supabase/.temp/
+
+# черновики масок света (pnpm lights:draft)
+art/lights-drafts/

@@ -103,3 +103,22 @@ canvas { display: block; image-rendering: pixelated; }
   .pick.view { left: calc(60px + env(safe-area-inset-left)); right: calc(68px + env(safe-area-inset-right)); max-width: none; }
   .debug .info.hover { display: none; }
 }
+
+/* ---------- вход в редактор ---------- */
+.gate { position: fixed; inset: 0; display: grid; place-items: center; background: #1b2418; padding: 16px; overflow: auto; }
+.gate-card { width: min(360px, 100%); background: #2a1d16f2; border: 2px solid #120c09; box-shadow: inset 0 0 0 2px #6b4a2f; padding: 16px; font-size: 14px; line-height: 1.45; }
+.gate-card h1 { font-size: 16px; margin: 0 0 12px; color: #ffd27a; }
+.gate-card p { margin: 0 0 10px; }
+.gate-card form { display: grid; gap: 10px; }
+.gate-card label { display: grid; gap: 4px; font-size: 12px; color: #c9bfa8; }
+.gate-card input { font: inherit; font-size: 16px; padding: 8px; background: #14110f; color: #fff8e6; border: 2px solid #6b4a2f; }
+.gate-card input[name='code'] { letter-spacing: 6px; text-align: center; font-size: 22px; }
+.gate-card button, .signout { background: #3b2a1e; color: #ffe9c0; border: 1px solid #000; box-shadow: inset 0 0 0 1px #7a5536; font: inherit; cursor: pointer; }
+.gate-card button { padding: 9px; }
+.gate-card button:disabled { opacity: .6; }
+.gate-card button.link { margin-top: 10px; background: none; border: none; box-shadow: none; color: #c9bfa8; text-decoration: underline; padding: 4px; }
+.gate-card .qr { width: 200px; height: 200px; background: #fff; padding: 8px; justify-self: center; image-rendering: pixelated; }
+.gate-card .small { font-size: 11px; color: #c9bfa8; word-break: break-all; }
+.gate-card code { color: #ffd27a; }
+.gate-error { color: #ff9a7a; margin-top: 10px !important; }
+.signout { position: fixed; left: calc(12px + env(safe-area-inset-left)); top: calc(12px + env(safe-area-inset-top)); width: 36px; height: 36px; z-index: 4; }

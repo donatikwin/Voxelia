@@ -19,15 +19,18 @@ async function all<T>(q: (from: number, to: number) => PromiseLike<{ data: T[] |
 }
 
 export async function loadSnapshot(db: SupabaseClient): Promise<WorldSnapshot> {
-  const [world, buildings, tiles] = await Promise.all([
-    db.from('world').select('seed, treasury').eq('id', 1).single(),
+  // версию мира читаем ДО зданий и клеток: если между чтениями кто-то записал правку,
+  // версия уже устарела и сервер её не примет (apply_world_edit) — снимок перечитается.
+  const world = await db.from('world').select('seed, treasury, version').eq('id', 1).single();
+  if (world.error) throw new Error(world.error.message);
+  const [buildings, tiles] = await Promise.all([
     all<{ id: string; type: string; x: number; y: number; started_at: string }>((a, b) =>
       db.from('buildings').select('id, type, x, y, started_at').order('id').range(a, b)),
     all<{ x: number; y: number; layer: TileLayer }>((a, b) =>
       db.from('tile_edits').select('x, y, layer').order('x').order('y').order('layer').range(a, b)),
   ]);
-  if (world.error) throw new Error(world.error.message);
   return {
+    version: Number(world.data.version),
     seed: world.data.seed,
     treasury: Number(world.data.treasury),
     buildings: buildings.map((b) => ({ id: b.id, type: b.type as BuildingTypeId, x: b.x, y: b.y, startedAt: Date.parse(b.started_at) })),

@@ -1,7 +1,10 @@
 import { Assets, CanvasSource, Rectangle, Texture, type TextureSource } from 'pixi.js';
 import { BUILDING_TYPES, PX, STAGES, WINDOW_GROUPS, type BuildingTypeId, type GroundDecor, type StageId, type TreeKind } from '@voxelia/world';
 import { PALETTES, type Palette, type Season } from './palette';
-import { windowGroupsPx } from './nightLights';
+import { nightDiffPx, wholeLightPx, windowGroupsPx } from './nightLights';
+
+/** Здания, у которых свет окон — одна маска целиком (все окна вместе), без поиска стёкол по цвету. */
+const WHOLE_MASK = new Set<BuildingTypeId>(['cottage']);
 import { PixelCanvas, rgb } from './pixelart';
 import {
   buildingShadowPx, citizenShadowPx, cursorPx, diamondUV, lightBlobPx, placeholderFor, scaled, treeShadowPx, type Drawn,
@@ -30,6 +33,8 @@ export interface BuildingTex extends SpriteTex {
   smoke: { x: number; y: number }[];
   /** Свет окон ночью: варианты рисунка → картинки групп окон (тот же размер и якорь, что у спрайта). */
   night?: Texture[][];
+  /** 'whole' — один слой света по маске, все окна вместе (houseLightLevel); иначе группы по windowLevels. */
+  nightMode?: 'groups' | 'whole';
 }
 
 export interface TextureSet {
@@ -179,7 +184,7 @@ export async function createTextures(season: Season, grid: boolean): Promise<Tex
   const stats = { art: 0, placeholder: 0 };
   let smooth = false;
 
-  interface Resolved { tex: Texture; ox: number; oy: number; w: number; h: number; smoke?: { x: number; y: number }[]; px: () => PixelCanvas; art: boolean }
+  interface Resolved { tex: Texture; ox: number; oy: number; w: number; h: number; smoke?: { x: number; y: number }[]; px: () => PixelCanvas; art: boolean; atlas?: number }
 
   const resolve = (key: string): Resolved | null => {
     const strict = SEASON_STRICT.some((g) => key.startsWith(g));
@@ -191,7 +196,7 @@ export async function createTextures(season: Season, grid: boolean): Promise<Tex
       owned.push(tex);
       stats.art++;
       return {
-        tex, ox: f.ox, oy: f.oy, w: f.w, h: f.h, art: true,
+        tex, ox: f.ox, oy: f.oy, w: f.w, h: f.h, art: true, atlas: atlases.indexOf(a),
         smoke: f.smoke?.map(([x, y]) => ({ x: x - f.ox, y: y - f.oy })),
         px: () => {
           const d = pixelsOf(a).getImageData(f.x, f.y, f.w, f.h).data;
@@ -265,13 +270,39 @@ export async function createTextures(season: Season, grid: boolean): Promise<Tex
       buildings[id][st] = { texture: r.tex, ox: r.ox, oy: r.oy, smoke };
       if (st === 'done') {
         const pc = r.px();
+        // маска окон, если нарисована (только настоящий арт того же размера — к заглушке не подходит)
+        const lights = r.art ? resolve(`buildings/${id}/done_lights`) : null;
+        if (WHOLE_MASK.has(id)) {
+          // домик: свет одним слоем, только из файлов того же сезона и размера, что и спрайт
+          const same = (x: Resolved | null): x is Resolved => !!x?.art && x.atlas === r.atlas && x.w === r.w && x.h === r.h;
+          const nightArt = r.art ? resolve(`buildings/${id}/done_night`) : null;
+          const mask = same(lights) ? lights.px() : undefined;
+          let layer: PixelCanvas | null = null;
+          if (same(nightArt)) {
+            // ночной спрайт: берём изменённые пиксели стёкол с их готовыми цветами
+            const d = nightDiffPx(pc, nightArt.px(), mask);
+            if (d.outside > 0) console.warn(`[sprites] buildings/${id}/done_night: ${d.outside} изменённых пикселей вне окон${mask ? ' — отброшены маской done_lights' : ''}`);
+            if (d.lit) layer = d.pc;
+          } else if (mask) layer = wholeLightPx(mask);
+          if (nightArt?.art && !same(nightArt)) console.warn(`[sprites] buildings/${id}/done_night: не того сезона или размера — не используется`);
+          if (layer) {
+            buildings[id][st].night = [[own(layer)]];
+            buildings[id][st].nightMode = 'whole';
+          }
+        } else {
+        let mask: PixelCanvas | undefined;
+        if (lights?.art) {
+          if (lights.w === r.w && lights.h === r.h) mask = lights.px();
+          else console.warn(`[sprites] buildings/${id}/done_lights: размер ${lights.w}×${lights.h}, а у done ${r.w}×${r.h} — маска не используется`);
+        }
         // 3 варианта рисунка горящих окон — дома одного типа светятся по-разному
         const night: Texture[][] = [];
         for (let seed = 1; seed <= 3; seed++) {
-          const g = windowGroupsPx(pc, WINDOW_GROUPS, seed);
+          const g = windowGroupsPx(pc, WINDOW_GROUPS, seed, mask);
           if (g) night.push(g.map(own));
         }
         if (night.length) buildings[id][st].night = night;
+        }
       }
       const shBase = buildingShadowPx(id, st);
       const sh = shBase && scaled(shBase);

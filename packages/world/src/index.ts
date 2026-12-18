@@ -5,6 +5,7 @@ export * from './world';
 export * from './chunk';
 export * from './autotile';
 export * from './buildings';
+export * from './buildingConfig';
 export * from './placement';
 export * from './paths';
 export * from './clearing';

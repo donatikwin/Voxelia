@@ -121,6 +121,14 @@ export function windowLevels(hour: number, dark: number, shift: number): number[
   return out;
 }
 
+/**
+ * Свет всего дома одной маской (домики): все окна вместе плавно загораются в сумерках,
+ * горят всю ночь и плавно гаснут к рассвету. dark — темнота из ambientLight.
+ */
+export function houseLightLevel(dark: number): number {
+  return smooth(0.2, 0.45, dark);
+}
+
 /** Яркость фонаря (0..1): включаются по темноте, каждый со своим небольшим разбросом. */
 export function lampLevel(dark: number, seed: number): number {
   const th = 0.3 + seed * 0.2;

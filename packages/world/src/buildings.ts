@@ -1,13 +1,9 @@
+import { BUILDING_SETTINGS, STAGE_NAMES } from './buildingConfig';
 export type StageId = 'site' | 'pit' | 'foundation' | 'walls' | 'done';
 export const STAGES: StageId[] = ['site', 'pit', 'foundation', 'walls', 'done'];
 
-export const STAGE_LABEL: Record<StageId, string> = {
-  site: 'Огороженная площадка',
-  pit: 'Котлован',
-  foundation: 'Фундамент',
-  walls: 'Стены',
-  done: 'Готово',
-};
+/** Названия стадий — из buildingConfig.ts. */
+export const STAGE_LABEL: Record<StageId, string> = STAGE_NAMES;
 
 export interface BuildingType {
   id: string;
@@ -25,15 +21,23 @@ export interface BuildingType {
   stageSeconds: Record<Exclude<StageId, 'done'>, number>;
 }
 
+/** Цена, название и время стадий (минуты → секунды) из buildingConfig.ts. */
+function settings(id: keyof typeof BUILDING_SETTINGS) {
+  const c = BUILDING_SETTINGS[id], m = c.minutes;
+  return {
+    name: c.name, cost: c.cost,
+    stageSeconds: { site: m.site * 60, pit: m.pit * 60, foundation: m.foundation * 60, walls: m.walls * 60 },
+  };
+}
+
+/** Геометрия зданий (связана со спрайтами). Цены и время стройки — в buildingConfig.ts. */
 export const BUILDING_TYPES = {
   /** Домик 2×2 с двориком: footprint 3×3, дом стоит в дальнем углу. */
   cottage: {
-    id: 'cottage', name: 'Домик', w: 3, h: 3, heightPx: 14, roofPx: 10, floors: 1, cost: 15_000,
-    stageSeconds: { site: 3600, pit: 3600, foundation: 7200, walls: 14400 },
+    id: 'cottage', w: 3, h: 3, heightPx: 14, roofPx: 10, floors: 1, ...settings('cottage'),
   },
   panel5: {
-    id: 'panel5', name: 'Панельная пятиэтажка', w: 2, h: 3, heightPx: 58, roofPx: 0, floors: 5, cost: 50_000,
-    stageSeconds: { site: 6 * 3600, pit: 12 * 3600, foundation: 24 * 3600, walls: 48 * 3600 },
+    id: 'panel5', w: 2, h: 3, heightPx: 58, roofPx: 0, floors: 5, ...settings('panel5'),
   },
 } satisfies Record<string, BuildingType>;
 

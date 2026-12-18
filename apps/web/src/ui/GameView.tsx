@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Engine, EngineOptions, HoverInfo, Stats } from '@/engine/engine';
 import DebugPanel, { infoText, viewText } from './DebugPanel';
-import { supabaseBrowser } from '@/lib/supabaseBrowser';
+import { authHeader, supabaseBrowser } from '@/lib/supabaseBrowser';
 import { loadSnapshot } from '@/lib/worldStore';
 
 const DEFAULT_OPTIONS: EngineOptions = {
@@ -199,7 +199,7 @@ async function connectWorld(engine: Engine, editor: boolean, disposed: () => boo
   if (editor)
     engine.onAction = async (action) => {
       try {
-        const r = await fetch('/api/world/action', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action }) });
+        const r = await fetch('/api/world/action', { method: 'POST', headers: { 'content-type': 'application/json', ...(await authHeader()) }, body: JSON.stringify({ action }) });
         const j = (await r.json()) as { error?: string };
         if (!r.ok) { notify(`⛔ ${j.error ?? 'Ошибка сервера'}`); soon(); }
       } catch {
@@ -214,6 +214,6 @@ async function connectWorld(engine: Engine, editor: boolean, disposed: () => boo
 async function addFunds(engine: Engine | null, notify: (s: string) => void) {
   if (!engine) return;
   if (!supabaseBrowser()) { engine.addFunds(50_000); return; }
-  const r = await fetch('/api/world/action', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ funds: 50_000 }) });
+  const r = await fetch('/api/world/action', { method: 'POST', headers: { 'content-type': 'application/json', ...(await authHeader()) }, body: JSON.stringify({ funds: 50_000 }) });
   if (!r.ok) notify(`⛔ ${((await r.json()) as { error?: string }).error ?? 'Ошибка'}`);
 }

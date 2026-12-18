@@ -10,7 +10,9 @@
     "sprites:watch": "pnpm --filter @voxelia/web sprites:watch",
     "sprites:templates": "pnpm --filter @voxelia/web sprites:templates",
     "persona:add": "pnpm --filter @voxelia/web persona:add",
-    "worker": "pnpm --filter @voxelia/web worker"
+    "worker": "pnpm --filter @voxelia/web worker",
+    "admin": "pnpm --filter @voxelia/web admin",
+    "lights:draft": "pnpm --filter @voxelia/web lights:draft"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

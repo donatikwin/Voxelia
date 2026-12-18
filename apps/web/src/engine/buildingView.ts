@@ -1,6 +1,6 @@
 import { Container, Rectangle, Sprite, Texture } from 'pixi.js';
 import { DepthLayer } from './depthLayer';
-import { BUILDING_TYPES, HALF_W, PX, lightHash, tileToScreen, type Building, type StageId } from '@voxelia/world';
+import { BUILDING_TYPES, HALF_W, PX, lightHash, houseLightLevel, windowLevels, tileToScreen, type Building, type StageId } from '@voxelia/world';
 import type { TextureSet } from './textures';
 
 /**
@@ -36,8 +36,12 @@ export class BuildingView {
     this.shift = lightHash(b.x, b.y, 7);
   }
 
-  /** Яркость групп окон (windowLevels из @voxelia/world). */
-  setWindows(levels: readonly number[]) {
+  /** 'whole' — один слой света на весь дом (маска), иначе группы окон. */
+  private nightMode: 'groups' | 'whole' = 'groups';
+
+  /** Свет окон для визуального часа и темноты: группы — по windowLevels, маска целиком — по houseLightLevel. */
+  setWindows(hour: number, dark: number) {
+    const levels = this.nightMode === 'whole' ? [houseLightLevel(dark)] : windowLevels(hour, dark, this.shift);
     for (const row of this.lights)
       for (let g = 0; g < row.length; g++) {
         const a = levels[g] ?? 0;
@@ -53,6 +57,7 @@ export class BuildingView {
     this.stage = stage;
     const t = BUILDING_TYPES[this.b.type];
     const bt = tex.buildings[this.b.type][stage];
+    this.nightMode = bt.nightMode ?? 'groups';
     const src = bt.texture.source;
     // спрайт может лежать в атласе: режем внутри его frame
     const fr = bt.texture.frame;

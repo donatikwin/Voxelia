@@ -21,6 +21,8 @@ const layerSet = (e: WorldEdits, l: TileLayer): Set<string> =>
 
 /** Мир в базе: сид, казна, здания, правки клеток. Все времена — UTC, мс. */
 export interface WorldSnapshot {
+  /** Номер версии мира: растёт на каждой правке (защита от одновременных правок). */
+  version: number;
   seed: string;
   treasury: number;
   buildings: Building[];

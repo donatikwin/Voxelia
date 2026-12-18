@@ -1,6 +1,6 @@
 import { Application, Container, CullerPlugin, Graphics, Sprite, TextureSource, extensions } from 'pixi.js';
 import {
-  BUILDING_TYPES, CHUNK, ambientLight, canPlaceLamp, dayOfYear, LAMP_COST, formatHour, localHour, placeLamp, windowLevels, GROUND, HALF_W, STAGE_LABEL, buildingAt, canClear, canPlace, chunkKey, chunkScreenBounds,
+  BUILDING_TYPES, CHUNK, ambientLight, canPlaceLamp, dayOfYear, LAMP_COST, formatHour, localHour, placeLamp, GROUND, HALF_W, STAGE_LABEL, buildingAt, canClear, canPlace, chunkKey, chunkScreenBounds,
   buildRoad, clearTile, clearedForChunk, clearedGrass, isBridge, planRoad, removeRoad, roadLine, type RoadPlan, type EditAction, type WorldSnapshot, editsFromSnapshot, buildPath, planPath, type PathPlan, createWorld, demolishBuilding, emptyEdits, generateChunk, getStage, groundOf, hash2,
   neighborMask, placeBuilding, screenToTileF, tileCache, tileKey, tileToScreen, treeOn, walkCost,
   type BuildingTypeId, type World, type WorldEdits,
@@ -369,7 +369,7 @@ export class Engine {
     this.app.renderer.background.color = PALETTES[this.opts.season].grass[0];
     this.source.configure(this.opts.seed, this.tex.tileInput);
     this.preloading = this.preload();
-    for (const v of this.buildings.values()) { v.setStage(this.tex, v.stage!); v.setWindows(windowLevels(this.hour, this.dark, v.shift)); }
+    for (const v of this.buildings.values()) { v.setStage(this.tex, v.stage!); v.setWindows(this.hour, this.dark); }
     for (const c of this.citizens) c.setTextures(this.tex);
     this.lamps.reset();
     this.pathsVersion = -1;
@@ -617,7 +617,7 @@ export class Engine {
         v = new BuildingView(b, this.objectLayer, this.shadowLayer, this.fxLayer);
         this.buildings.set(b.id, v);
       }
-      if (v.stage !== stage) { v.setStage(this.tex, stage); v.setWindows(windowLevels(this.hour, this.dark, v.shift)); }
+      if (v.stage !== stage) { v.setStage(this.tex, stage); v.setWindows(this.hour, this.dark); }
       v.update(dt, this.tex);
     }
   }
@@ -1175,7 +1175,7 @@ export class Engine {
     }
     this.dark = amb.dark;
     this.hour = hour;
-    for (const v of this.buildings.values()) v.setWindows(windowLevels(hour, amb.dark, v.shift));
+    for (const v of this.buildings.values()) v.setWindows(hour, amb.dark);
     this.lamps.setDark(amb.dark);
   }
 
