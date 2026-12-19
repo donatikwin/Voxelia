@@ -21,3 +21,5 @@ supabase/.temp/
 
 # черновики масок света (pnpm lights:draft)
 art/lights-drafts/
+
+.vercel

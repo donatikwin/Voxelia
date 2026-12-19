@@ -82,8 +82,13 @@ export function buildSpec(): SpriteSpec[] {
     });
   for (let m = 0; m < 16; m++)
     out.push({
-      key: `roads/bridge_${pad(m)}`, group: 'roads', anchor: 'tile', exact: { w: TILE_W, h: TILE_H },
-      note: `Мост над водой, маска соседей ${m}. Мост всегда прямой: настил вдоль оси с соседями (биты 1|4 — вдоль x, 2|8 — вдоль y), перила по бокам. Вода вокруг настила прозрачная.`,
+      key: `roads/bridge_${pad(m)}`, group: 'roads', anchor: 'tile', exact: { w: TILE_W }, suggest: `${TILE_W}×(${TILE_H} + перила сверху + балка снизу)`,
+      note: `Мост над водой, маска ${m}. Мост прямой: биты 1|4 — вдоль x, 2|8 — вдоль y; биты поперёк оси — соседние полосы широкого моста (с той стороны нет перил и балки, настил продолжается). Вода вокруг настила прозрачная. Картинка может быть выше клетки (перила): тогда рядом bridge_${pad(m)}.json с {"anchor": [${TILE_W / 2}, высота_над_ромбом]}.`,
+    });
+  for (let q = 0; q < 8; q++)
+    out.push({
+      key: `roads/corner_${q}`, group: 'roads', anchor: 'tile', exact: { w: TILE_W, h: TILE_H }, optional: true,
+      note: `Широкая дорога: асфальт в ${['верхний', 'правый', 'нижний', 'левый'][q % 4]} угол клетки поверх тайла дороги (между двумя соседями-дорогами, когда и по диагонали дорога). Остальное прозрачно.${q >= 4 ? ' Для тайла «вдоль x»: текстура асфальта повёрнута так же, как у такого тайла.' : ''}`,
     });
   for (const d of DECOR_KINDS)
     for (let v = 0; v < 4; v++)
@@ -111,7 +116,7 @@ export function buildSpec(): SpriteSpec[] {
     out.push({
       key: `buildings/${type}/done_night`, group: 'buildings', anchor: 'building', exact: { w: s.w }, optional: true,
       suggest: 'ровно как done.png',
-      note: `${t.name} ночью: тот же done.png пиксель в пиксель, но стёкла окон перекрашены в горящие. Движок берёт только изменённые пиксели (в пределах done_lights.png, если она есть) и рисует их тёплым слоем поверх дома.`,
+      note: `${t.name} ночью: перекрашенные стёкла на холсте done.png. В done_night.json можно указать windows — выпуклые контуры стёкол в пикселях спрайта. Без контуров слой строится по done_lights.png или по разнице с done.png.`,
     });
     out.push({
       key: `buildings/${type}/done_lights`, group: 'buildings', anchor: 'building', exact: { w: s.w }, optional: true,

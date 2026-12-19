@@ -1,4 +1,7 @@
-import { PixelCanvas } from './pixelart';
+import { inConvex, PixelCanvas } from './pixelart';
+
+type WindowOutline = [number, number][];
+export type SpriteWindow = WindowOutline | { outline: WindowOutline; bars: WindowOutline[] };
 
 /**
  * Свет в окнах ночью — без разметки окон вручную: стекло находится по цвету в самом спрайте
@@ -91,6 +94,35 @@ export function wholeLightPx(mask: PixelCanvas): PixelCanvas {
   return out;
 }
 
+function outlinedWindows(w: number, h: number, windows: SpriteWindow[]) {
+  const labels = new Int32Array(w * h).fill(-1);
+  windows.forEach((window, index) => {
+    const outline = Array.isArray(window) ? window : window.outline;
+    if (outline.length < 3) return;
+    const xs = outline.map(([x]) => x), ys = outline.map(([, y]) => y);
+    const left = Math.max(0, Math.floor(Math.min(...xs)));
+    const right = Math.min(w, Math.ceil(Math.max(...xs)));
+    const top = Math.max(0, Math.floor(Math.min(...ys)));
+    const bottom = Math.min(h, Math.ceil(Math.max(...ys)));
+    for (let y = top; y < bottom; y++)
+      for (let x = left; x < right; x++)
+        if (inConvex(outline, x + 0.5, y + 0.5)) labels[y * w + x] = index;
+  });
+  return labels;
+}
+
+/** Берёт готовые цвета из ночного спрайта внутри нарисованных контуров окон. */
+export function windowOverlayPx(night: PixelCanvas, windows: SpriteWindow[]): PixelCanvas {
+  const labels = outlinedWindows(night.w, night.h, windows);
+  const out = new PixelCanvas(night.w, night.h);
+  for (let i = 0; i < labels.length; i++) {
+    if (labels[i] < 0) continue;
+    const o = i * 4;
+    out.data.set(night.data.subarray(o, o + 4), o);
+  }
+  return out;
+}
+
 /**
  * Слой горящих окон из ночного спрайта: пиксели, которые в night отличаются от day, с цветами night.
  * mask (done_lights) ограничивает слой окнами: всё, что изменено вне маски, отбрасывается и считается в outside.
@@ -163,6 +195,57 @@ function winHash(win: number, seed: number, salt: number) {
   let x = (Math.imul(win, 374761393) ^ Math.imul(seed, 668265263) ^ Math.imul(salt, 1442695041)) | 0;
   x = Math.imul(x ^ (x >>> 13), 1274126177);
   return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
+}
+
+/** Дневные стёкла и варианты ночного света пятиэтажки, по целому окну на группу. */
+export function panelWindowTextures(
+  source: PixelCanvas, windows: SpriteWindow[], groups: number, nightArt?: PixelCanvas,
+): { day: PixelCanvas; variants: PixelCanvas[][] } {
+  const { w, h, data } = source;
+  const labels = outlinedWindows(w, h, windows);
+  const bars = outlinedWindows(w, h, windows.flatMap((window) => Array.isArray(window) ? [] : window.bars));
+  const day = source.clone();
+  const night = new PixelCanvas(w, h);
+  const visible = new Set<number>();
+
+  for (let i = 0; i < labels.length; i++) {
+    const o = i * 4;
+    if (labels[i] < 0 || !data[o + 3]) continue;
+    visible.add(labels[i]);
+    const luminance = data[o] * 0.2126 + data[o + 1] * 0.7152 + data[o + 2] * 0.0722;
+    const shade = Math.max(0, Math.min(1, (luminance - 28) / 188));
+    day.data[o] = 28 + shade * 58;
+    day.data[o + 1] = 34 + shade * 68;
+    day.data[o + 2] = 46 + shade * 78;
+
+    if (nightArt?.data[o + 3]) {
+      night.data.set(nightArt.data.subarray(o, o + 4), o);
+    } else {
+      let glass = shade;
+      if (!Array.isArray(windows[labels[i]])) glass = bars[i] >= 0 ? shade * 0.1 : 0.36 + shade * 0.64;
+      // Янтарное стекло с кремовыми бликами и более тёмными переплётами.
+      const amber = Math.min(1, glass * 2.25);
+      night.data[o] = 60 + amber * 194;
+      night.data[o + 1] = 35 + amber * 99 + glass * 104;
+      night.data[o + 2] = 23 + amber * 12 + glass * 104;
+      night.data[o + 3] = data[o + 3];
+    }
+  }
+
+  const windowIds = [...visible];
+  const variants = Array.from({ length: 6 }, (_, seed) => {
+    const ranked = [...windowIds].sort((a, b) => winHash(a, seed + 1, 1) - winHash(b, seed + 1, 1));
+    const groupOf = new Map(ranked.slice(0, Math.ceil(ranked.length / 2)).map((id, i) => [id, i % groups]));
+    const layers = Array.from({ length: groups }, () => new PixelCanvas(w, h));
+    for (let i = 0; i < labels.length; i++) {
+      const group = groupOf.get(labels[i]);
+      if (group === undefined) continue;
+      const o = i * 4;
+      layers[group].data.set(night.data.subarray(o, o + 4), o);
+    }
+    return layers;
+  });
+  return { day, variants };
 }
 
 /**

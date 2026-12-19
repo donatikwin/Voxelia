@@ -17,6 +17,7 @@ import { SPRITE_SPEC, defaultAnchor, type SpriteSpec } from '../src/engine/sprit
 import { placeholderFor } from '../src/engine/placeholders';
 import { PALETTES, type Season } from '../src/engine/palette';
 import { PixelCanvas } from '../src/engine/pixelart';
+import type { SpriteWindow } from '../src/engine/nightLights';
 import { HALF_H, HALF_W } from '@voxelia/world';
 import { PERSONA_ROOT, buildPersonas, writeManifest, type SeasonFrames } from './personas';
 
@@ -27,7 +28,11 @@ const SEASONS: Season[] = ['summer', 'winter'];
 const SPEC = new Map(SPRITE_SPEC.map((s) => [s.key, s]));
 const PADDING = 2;
 
-interface Item { key: string; png: PNG; ox: number; oy: number; smoke?: [number, number][]; x?: number; y?: number }
+interface Item {
+  key: string; png: PNG; ox: number; oy: number;
+  smoke?: [number, number][]; windows?: SpriteWindow[];
+  x?: number; y?: number;
+}
 
 function walk(dir: string): string[] {
   if (!fs.existsSync(dir)) return [];
@@ -76,13 +81,15 @@ function buildSeason(season: Season) {
     if (err) { problems.push(`  ✗ ${season}/${key}.png — ${err} (вместо него будет заглушка)`); continue; }
     let { ox, oy } = defaultAnchor(spec, png.width, png.height);
     let smoke: [number, number][] | undefined;
+    let windows: SpriteWindow[] | undefined;
     const side = f.replace(/\.png$/i, '.json');
     if (fs.existsSync(side)) {
       const j = JSON.parse(fs.readFileSync(side, 'utf8'));
       if (Array.isArray(j.anchor)) [ox, oy] = j.anchor;
       if (Array.isArray(j.smoke)) smoke = j.smoke;
+      if (Array.isArray(j.windows)) windows = j.windows;
     }
-    items.push({ key, png, ox, oy, smoke });
+    items.push({ key, png, ox, oy, smoke, windows });
   }
 
   // персонажи из art/personas/<id>/<season>
@@ -100,11 +107,15 @@ function buildSeason(season: Season) {
   const atlas = new PNG({ width, height });
   for (const it of items) PNG.bitblt(it.png, atlas, 0, 0, it.png.width, it.png.height, it.x!, it.y!);
   const buf = PNG.sync.write(atlas);
-  const version = crypto.createHash('md5').update(buf).digest('hex').slice(0, 10);
   fs.writeFileSync(out + '.png', buf);
   const frames: Record<string, unknown> = {};
   for (const it of items.sort((a, b) => a.key.localeCompare(b.key)))
-    frames[it.key] = { x: it.x, y: it.y, w: it.png.width, h: it.png.height, ox: it.ox, oy: it.oy, ...(it.smoke ? { smoke: it.smoke } : {}) };
+    frames[it.key] = {
+      x: it.x, y: it.y, w: it.png.width, h: it.png.height, ox: it.ox, oy: it.oy,
+      ...(it.smoke ? { smoke: it.smoke } : {}),
+      ...(it.windows ? { windows: it.windows } : {}),
+    };
+  const version = crypto.createHash('md5').update(buf).update(JSON.stringify(frames)).digest('hex').slice(0, 10);
   fs.writeFileSync(out + '.json', JSON.stringify({ meta: { image: `atlas-${season}.png`, version, size: { w: width, h: height } }, frames }, null, 1));
   return { season, count: items.length, problems, size: `${width}×${height}`, keys: new Set(items.map((i) => i.key)), personas: persona.seasonData };
 }

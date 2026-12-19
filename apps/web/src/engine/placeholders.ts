@@ -199,9 +199,28 @@ export function roadPx(p: Palette, mask: number): Drawn {
 }
 
 /** Мост: прямой настил из досок поперёк хода, перила по бокам; вне настила — прозрачно (видна вода). */
+/** Ось моста по маске спрайта: 5|… — вдоль x, 10|… — вдоль y (у широкого моста поперёк — соседние полосы). */
+export const bridgeAlongY = (mask: number) => ((mask & 10) === 10 ? (mask & 5) !== 5 : (mask & 10) !== 0 && (mask & 5) === 0);
+
+/** Угол клетки широкой дороги (q: 0 верх, 1 право, 2 низ, 3 лево), залитый асфальтом. */
+export function roadCornerPx(p: Palette, q: number): Drawn {
+  const pc = new PixelCanvas(BW, BH);
+  const rnd = mulberry32(1700 + q);
+  q %= 4; // 4–7 — те же углы (у арта там повёрнута текстура)
+  for (let py = 0; py < BH; py++)
+    for (let px = 0; px < BW; px++) {
+      const { tx, ty } = diamondUV(px, py, BW, BH);
+      if (tx < 0 || ty < 0 || tx >= 1 || ty >= 1) continue;
+      const right = tx >= 0.5, low = ty >= 0.5;
+      const inQ = q === 0 ? !right && !low : q === 1 ? right && !low : q === 2 ? right && low : !right && low;
+      if (inQ) pc.set(px, py, rnd() < 0.1 ? p.road[1] : p.road[0]);
+    }
+  return { pc, ox: 16, oy: 0 };
+}
+
 export function bridgePx(p: Palette, mask: number): Drawn {
   const pc = new PixelCanvas(BW, BH);
-  const alongY = (mask & 10) !== 0 && (mask & 5) === 0;
+  const alongY = bridgeAlongY(mask);
   const D = 0.36, R = 0.44; // полуширина настила и перил
   for (let py = 0; py < BH; py++)
     for (let px = 0; px < BW; px++) {
@@ -764,7 +783,7 @@ function basePlaceholder(p: Palette, key: string): Drawn | null {
   switch (group) {
     case 'ground': return groundTilePx(p, ['grass', 'dirt', 'sand', 'water'].indexOf(name.split('_')[0]), num(name));
     case 'paths': return pathPx(p, num(name));
-    case 'roads': return name.startsWith('bridge') ? bridgePx(p, num(name)) : roadPx(p, num(name));
+    case 'roads': return name.startsWith('bridge') ? bridgePx(p, num(name)) : name.startsWith('corner') ? roadCornerPx(p, num(name)) : roadPx(p, num(name));
     case 'decor': return decorPx(p, name.split('_')[0], num(name));
     case 'water': return ripplePx(num(name));
     case 'trees': {

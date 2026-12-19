@@ -24,12 +24,27 @@ export type RoadCheck = { ok: true; bridge: boolean; cost: number } | { ok: fals
 
 const AXES = [[1, 0], [0, 1]] as const;
 
-/** Мост прямой: дороги-соседи у клетки моста только вдоль одной оси. */
-function straight(edits: WorldEdits, x: number, y: number, extra?: string) {
-  const has = (i: number, j: number) => isRoad(edits, i, j) || tileKey(i, j) === extra;
-  const ax = has(x - 1, y) || has(x + 1, y);
-  const ay = has(x, y - 1) || has(x, y + 1);
-  return !(ax && ay);
+/**
+ * Перекрывает ли мост реку вдоль оси (dx, dy): идём по клеткам моста в обе стороны,
+ * и обе первые клетки не-моста — не вода (берег). Так проверяется и узкий мост, и каждая полоса широкого.
+ */
+function spans(w: World, edits: WorldEdits, x: number, y: number, dx: number, dy: number) {
+  for (const s of [1, -1]) {
+    let i = x + dx * s, j = y + dy * s;
+    while (isBridge(w, edits, i, j)) { i += dx * s; j += dy * s; }
+    if (groundOf(w, edits, i, j) === G_WATER) return false;
+  }
+  return true;
+}
+
+/**
+ * Ось моста в клетке (x, y): вдоль неё мост идёт от берега до берега. Широкий мост — несколько
+ * таких полос рядом; соседние полосы лежат поперёк оси. Нужна для выбора спрайта (перила, направление).
+ */
+export function bridgeAxis(w: World, edits: WorldEdits, x: number, y: number): 'x' | 'y' {
+  if (spans(w, edits, x, y, 1, 0) && (isRoad(edits, x - 1, y) || isRoad(edits, x + 1, y))) return 'x';
+  if (spans(w, edits, x, y, 0, 1) && (isRoad(edits, x, y - 1) || isRoad(edits, x, y + 1))) return 'y';
+  return isRoad(edits, x - 1, y) || isRoad(edits, x + 1, y) ? 'x' : 'y';
 }
 
 /** Длина моста вдоль оси (dx, dy), если поставить ещё клетку (x, y). */
@@ -48,17 +63,12 @@ export function canPlaceRoad(w: World, edits: WorldEdits, x: number, y: number):
   if (isOccupied(edits, x, y)) return { ok: false, reason: 'Здесь здание' };
   const k = tileKey(x, y);
   if (edits.lamps.has(k)) return { ok: false, reason: 'Здесь фонарь' };
-  // соседний мост должен остаться прямым
-  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-    const nx = x + dx, ny = y + dy;
-    if (isBridge(w, edits, nx, ny) && !straight(edits, nx, ny, k)) return { ok: false, reason: 'Мост должен быть прямым' };
-  }
   if (groundOf(w, edits, x, y) !== G_WATER) return { ok: true, bridge: false, cost: ROAD_COST };
 
-  // мост: растёт от дороги, прямой, не длиннее MAX_BRIDGE
+  // мост: растёт от дороги, не длиннее MAX_BRIDGE; полосы можно класть рядом (широкий мост).
+  // Что он прямой и доходит до берега, проверяет planRoad для всей линии.
   const nb = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dx, dy]) => isRoad(edits, x + dx, y + dy));
   if (!nb.length) return { ok: false, reason: 'Мост строится от дороги на берегу' };
-  if (!straight(edits, x, y)) return { ok: false, reason: 'Мост должен быть прямым' };
   for (const [dx, dy] of AXES) {
     if (!isRoad(edits, x + dx, y + dy) && !isRoad(edits, x - dx, y - dy)) continue;
     if (bridgeRun(w, edits, x, y, dx, dy) > MAX_BRIDGE) return { ok: false, reason: `Мост длиннее ${MAX_BRIDGE} клеток` };
@@ -104,17 +114,11 @@ export function planRoad(w: World, edits: WorldEdits, line: P[]): RoadPlan {
     if (c.bridge) bridges++;
   }
   if (!tiles.length) return { ok: false, reason: 'Здесь уже дорога', at: null, tiles };
-  // мост не должен обрываться над водой
+  // каждая клетка моста — часть прямой полосы от берега до берега (поворот над водой так не пройдёт)
   for (const p of tiles) {
     if (!isBridge(w, sim, p.x, p.y)) continue;
-    for (const [dx, dy] of AXES) {
-      if (!sim.roads.has(tileKey(p.x + dx, p.y + dy)) && !sim.roads.has(tileKey(p.x - dx, p.y - dy))) continue;
-      for (const s of [1, -1]) {
-        let i = p.x, j = p.y;
-        while (isBridge(w, sim, i, j)) { i += dx * s; j += dy * s; }
-        if (groundOf(w, sim, i, j) === G_WATER) return { ok: false, reason: 'Мост должен дойти до другого берега', at: p, tiles };
-      }
-    }
+    if (!AXES.some(([dx, dy]) => spans(w, sim, p.x, p.y, dx, dy)))
+      return { ok: false, reason: 'Мост должен быть прямым и дойти до другого берега', at: p, tiles };
   }
   return { ok: true, tiles, cost, bridges };
 }

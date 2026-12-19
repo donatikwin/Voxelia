@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { BUILDING_TYPES, type BuildingTypeId } from '@voxelia/world';
 import type { EngineOptions, HoverInfo, Stats } from '@/engine/engine';
 import { TOOL_LABEL, type Tool } from '@/engine/tools';
@@ -11,7 +11,8 @@ interface Props {
   hover: HoverInfo | null;
   onChange: (p: Partial<EngineOptions>) => void;
   onAddCitizen: (personaId?: string) => void;
-  onAddFunds: () => void;
+  /** Добавить (n > 0) или убрать (n < 0) монеты. Возвращает текст ошибки или null. */
+  onFunds: (n: number) => Promise<string | null>;
   onHome: () => void;
   onReloadSprites: () => void;
   /** Режим съёмки: спрятать весь интерфейс. */
@@ -48,9 +49,23 @@ export function viewText(hover: HoverInfo | null) {
     .filter(Boolean).join('\n');
 }
 
-export default function DebugPanel({ opts, stats, hover, onChange, onAddCitizen, onAddFunds, onHome, onReloadSprites, onFilm, defaultOpen }: Props) {
+export default function DebugPanel({ opts, stats, hover, onChange, onAddCitizen, onFunds, onHome, onReloadSprites, onFilm, defaultOpen }: Props) {
   const [seed, setSeed] = useState(opts.seed);
   const [open, setOpen] = useState(defaultOpen);
+  /** Поле ввода суммы: добавить или убрать монеты. */
+  const [funds, setFunds] = useState<{ sign: 1 | -1; value: string; error: string; busy: boolean } | null>(null);
+
+  const submitFunds = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!funds || funds.busy) return;
+    const n = Number(funds.value.replace(/[\s_]/g, ''));
+    if (!Number.isSafeInteger(n) || n <= 0) { setFunds({ ...funds, error: 'Введите целое число больше нуля' }); return; }
+    if (n > 1_000_000_000) { setFunds({ ...funds, error: 'Не больше 1 000 000 000 за раз' }); return; }
+    if (funds.sign < 0 && stats && n > stats.treasury) { setFunds({ ...funds, error: `В казне только ${stats.treasury.toLocaleString('ru-RU')}` }); return; }
+    setFunds({ ...funds, busy: true, error: '' });
+    const err = await onFunds(funds.sign * n);
+    setFunds(err ? { ...funds, busy: false, error: err } : null);
+  };
 
   if (!open) return <button className="btn debug-toggle" title="Отладка" onClick={() => setOpen(true)}>⚙</button>;
 
@@ -129,8 +144,25 @@ export default function DebugPanel({ opts, stats, hover, onChange, onAddCitizen,
         {stats?.personas.map((p) => (
           <button key={p.id} onClick={() => onAddCitizen(p.id)}>+ {p.name}</button>
         ))}
-        <button onClick={onAddFunds}>+50 000 в казну</button>
       </div>
+      <div className="row">
+        <span style={{ alignSelf: 'center' }}>Казна: <b>{stats?.treasury.toLocaleString('ru-RU') ?? '…'}</b></span>
+        <button className={funds?.sign === 1 ? 'on' : ''} onClick={() => setFunds(funds?.sign === 1 ? null : { sign: 1, value: '', error: '', busy: false })}>+ Добавить</button>
+        <button className={funds?.sign === -1 ? 'on' : ''} onClick={() => setFunds(funds?.sign === -1 ? null : { sign: -1, value: '', error: '', busy: false })}>− Убрать</button>
+      </div>
+      {funds && (
+        <form className="funds" onSubmit={submitFunds}>
+          <label>
+            {funds.sign > 0 ? 'Добавить в казну' : 'Убрать из казны'}
+            <input type="text" inputMode="numeric" placeholder="сумма" autoFocus value={funds.value} disabled={funds.busy}
+              onChange={(e) => setFunds({ ...funds, value: e.target.value.replace(/[^\d\s_]/g, ''), error: '' })}
+              onKeyDown={(e) => { if (e.key === 'Escape') setFunds(null); }} />
+            <button disabled={funds.busy || !funds.value.trim()}>{funds.busy ? '…' : 'OK'}</button>
+            <button type="button" onClick={() => setFunds(null)} aria-label="Отмена">✕</button>
+          </label>
+          {funds.error && <div className="funds-error">⛔ {funds.error}</div>}
+        </form>
+      )}
       <div className="row">
         <button onClick={onReloadSprites} title="После pnpm sprites (или при запущенном pnpm sprites:watch)">Перечитать спрайты</button>
         {stats && <span style={{ alignSelf: 'center' }}>арт {stats.sprites.art} · заглушки {stats.sprites.placeholder}</span>}

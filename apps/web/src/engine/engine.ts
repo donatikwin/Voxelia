@@ -2,7 +2,7 @@ import 'pixi.js/unsafe-eval'; // CSP без 'unsafe-eval': Pixi собирает
 import { Application, Container, CullerPlugin, Graphics, Sprite, TextureSource, extensions } from 'pixi.js';
 import {
   BUILDING_TYPES, CHUNK, ambientLight, canPlaceLamp, dayOfYear, LAMP_COST, formatHour, localHour, placeLamp, GROUND, HALF_W, STAGE_LABEL, buildingAt, canClear, canPlace, chunkKey, chunkScreenBounds,
-  buildRoad, clearTile, clearedForChunk, clearedGrass, isBridge, planRoad, removeRoad, roadLine, type RoadPlan, type EditAction, type WorldSnapshot, editsFromSnapshot, buildPath, planPath, type PathPlan, createWorld, demolishBuilding, emptyEdits, generateChunk, getStage, groundOf, hash2,
+  bridgeAxis, buildRoad, clearTile, clearedForChunk, clearedGrass, isBridge, planRoad, removeRoad, roadLine, type RoadPlan, type EditAction, type WorldSnapshot, editsFromSnapshot, buildPath, planPath, type PathPlan, createWorld, demolishBuilding, emptyEdits, generateChunk, getStage, groundOf, hash2,
   neighborMask, placeBuilding, screenToTileF, tileCache, tileKey, tileToScreen, treeOn, walkCost,
   type BuildingTypeId, type World, type WorldEdits,
 } from '@voxelia/world';
@@ -240,7 +240,10 @@ export class Engine {
       }
   }
 
-  addFunds(n: number) { this.treasury += n; }
+  addFunds(n: number) { this.treasury = Math.max(0, this.treasury + n); }
+
+  /** Баланс казны из ответа сервера (до прихода свежего снимка). */
+  setTreasury(n: number) { this.treasury = n; }
 
   centerOnSpawn() {
     const { sx, sy } = tileToScreen(this.world.spawn.x, this.world.spawn.y);
@@ -645,14 +648,38 @@ export class Engine {
     for (const s of this.roadSprites) s.destroy();
     this.roadSprites = [];
     const road = (x: number, y: number) => this.edits.roads.has(tileKey(x, y));
-    for (const k of this.edits.roads) {
-      const [x, y] = k.split(',').map(Number);
+    // от дальних клеток к ближним: перила моста ближней клетки ложатся поверх настила дальней
+    const roadTiles = [...this.edits.roads].map((k) => k.split(',').map(Number)).sort((a, b) => a[0] + a[1] - b[0] - b[1]);
+    for (const [x, y] of roadTiles) {
       const m = neighborMask(road, x, y);
-      const s = new Sprite(isBridge(this.world, this.edits, x, y) ? this.tex.bridges[m] : this.tex.roads[m]);
       const p = tileToScreen(x, y);
-      s.position.set(p.sx - HALF_W, p.sy);
+      let s: Sprite;
+      if (isBridge(this.world, this.edits, x, y)) {
+        // мост: вдоль оси — всегда соседи; поперёк — только соседние полосы моста (там нет перил)
+        const br = (i: number, j: number) => isBridge(this.world, this.edits, i, j);
+        const bm = bridgeAxis(this.world, this.edits, x, y) === 'x'
+          ? 5 | (br(x, y - 1) ? 2 : 0) | (br(x, y + 1) ? 8 : 0)
+          : 10 | (br(x - 1, y) ? 1 : 0) | (br(x + 1, y) ? 4 : 0);
+        const b = this.tex.bridges[bm];
+        s = new Sprite(b.texture);
+        s.position.set(p.sx - b.ox, p.sy - b.oy);
+      } else {
+        s = new Sprite(this.tex.roads[m]);
+        s.position.set(p.sx - HALF_W, p.sy);
+      }
       this.roadLayer.addChild(s);
       this.roadSprites.push(s);
+      // широкая дорога: угол между двумя соседями-дорогами заливается асфальтом, если и по диагонали дорога
+      const CORNERS: [number, number, number][] = [[1 | 2, -1, -1], [2 | 4, 1, -1], [4 | 8, 1, 1], [8 | 1, -1, 1]];
+      // тайл «вдоль x» (зимние колеи повёрнуты) — углы из второй четвёрки
+      const xo = ((m & 5) === 5 && (m & 10) !== 10) || ((m & 5) !== 0 && (m & 10) === 0) ? 4 : 0;
+      CORNERS.forEach(([bits, dx, dy], q) => {
+        if ((m & bits) !== bits || !road(x + dx, y + dy)) return;
+        const c = new Sprite(this.tex.roadCorners[q + xo]);
+        c.position.set(p.sx - HALF_W, p.sy);
+        this.roadLayer.addChild(c);
+        this.roadSprites.push(c);
+      });
     }
     this.lamps.sync(this.edits, this.tex, this.dark);
     // деревья на тропинках не рисуем (их «вытоптали»)

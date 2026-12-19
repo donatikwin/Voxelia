@@ -1,7 +1,7 @@
 import { Assets, CanvasSource, Rectangle, Texture, type TextureSource } from 'pixi.js';
 import { BUILDING_TYPES, PX, STAGES, WINDOW_GROUPS, type BuildingTypeId, type GroundDecor, type StageId, type TreeKind } from '@voxelia/world';
 import { PALETTES, type Palette, type Season } from './palette';
-import { nightDiffPx, wholeLightPx, windowGroupsPx } from './nightLights';
+import { nightDiffPx, panelWindowTextures, wholeLightPx, windowGroupsPx, windowOverlayPx, type SpriteWindow } from './nightLights';
 
 /** Здания, у которых свет окон — одна маска целиком (все окна вместе), без поиска стёкол по цвету. */
 const WHOLE_MASK = new Set<BuildingTypeId>(['cottage']);
@@ -48,7 +48,10 @@ export interface TextureSet {
   paths: Texture[];
   /** Дороги и мосты по маске соседей (16 вариантов). */
   roads: Texture[];
-  bridges: Texture[];
+  /** Асфальт в угол клетки между двумя соседними дорогами (широкая дорога): 0 верх, 1 право, 2 низ, 3 лево; 4–7 — то же для тайла «вдоль x». */
+  roadCorners: Texture[];
+  /** Мосты выше клетки (перила), поэтому со своим якорем. */
+  bridges: SpriteTex[];
   ripples: Texture[];
   trees: Record<TreeKind, SpriteTex[]>;
   treeShadows: Record<TreeKind, SpriteTex[]>;
@@ -131,7 +134,10 @@ function pickDir<T>(have: Map<number, T>, h: number): { d: number; flip: boolean
   return best;
 }
 
-interface AtlasFrame { x: number; y: number; w: number; h: number; ox: number; oy: number; smoke?: [number, number][] }
+interface AtlasFrame {
+  x: number; y: number; w: number; h: number; ox: number; oy: number;
+  smoke?: [number, number][]; windows?: SpriteWindow[];
+}
 interface AtlasJson { meta: { image: string | null; version: string }; frames: Record<string, AtlasFrame> }
 interface Atlas { json: AtlasJson; source: TextureSource; pixels: CanvasRenderingContext2D | null }
 
@@ -184,7 +190,11 @@ export async function createTextures(season: Season, grid: boolean): Promise<Tex
   const stats = { art: 0, placeholder: 0 };
   let smooth = false;
 
-  interface Resolved { tex: Texture; ox: number; oy: number; w: number; h: number; smoke?: { x: number; y: number }[]; px: () => PixelCanvas; art: boolean; atlas?: number }
+  interface Resolved {
+    tex: Texture; ox: number; oy: number; w: number; h: number;
+    smoke?: { x: number; y: number }[]; windows?: SpriteWindow[];
+    px: () => PixelCanvas; art: boolean; atlas?: number;
+  }
 
   const resolve = (key: string): Resolved | null => {
     const strict = SEASON_STRICT.some((g) => key.startsWith(g));
@@ -198,6 +208,7 @@ export async function createTextures(season: Season, grid: boolean): Promise<Tex
       return {
         tex, ox: f.ox, oy: f.oy, w: f.w, h: f.h, art: true, atlas: atlases.indexOf(a),
         smoke: f.smoke?.map(([x, y]) => ({ x: x - f.ox, y: y - f.oy })),
+        windows: f.windows,
         px: () => {
           const d = pixelsOf(a).getImageData(f.x, f.y, f.w, f.h).data;
           return new PixelCanvas(f.w, f.h, new Uint8ClampedArray(d));
@@ -272,36 +283,42 @@ export async function createTextures(season: Season, grid: boolean): Promise<Tex
         const pc = r.px();
         // маска окон, если нарисована (только настоящий арт того же размера — к заглушке не подходит)
         const lights = r.art ? resolve(`buildings/${id}/done_lights`) : null;
-        if (WHOLE_MASK.has(id)) {
+        const same = (x: Resolved | null): x is Resolved => !!x?.art && x.atlas === r.atlas && x.w === r.w && x.h === r.h;
+        const nightArt = r.art ? resolve(`buildings/${id}/done_night`) : null;
+        if (nightArt?.art && !same(nightArt)) console.warn(`[sprites] buildings/${id}/done_night: не того сезона или размера — не используется`);
+        const painted = same(nightArt) ? nightArt : undefined;
+        const windows = painted?.windows?.length ? painted.windows : r.windows;
+        if (id === 'panel5' && windows?.length) {
+          const panel = panelWindowTextures(pc, windows, WINDOW_GROUPS, painted?.px());
+          buildings[id][st].texture = own(panel.day);
+          buildings[id][st].night = panel.variants.map((layers) => layers.map(own));
+        } else if (WHOLE_MASK.has(id)) {
           // домик: свет одним слоем, только из файлов того же сезона и размера, что и спрайт
-          const same = (x: Resolved | null): x is Resolved => !!x?.art && x.atlas === r.atlas && x.w === r.w && x.h === r.h;
-          const nightArt = r.art ? resolve(`buildings/${id}/done_night`) : null;
           const mask = same(lights) ? lights.px() : undefined;
           let layer: PixelCanvas | null = null;
-          if (same(nightArt)) {
+          if (painted?.windows?.length) {
+            layer = windowOverlayPx(painted.px(), painted.windows);
+          } else if (painted) {
             // ночной спрайт: берём изменённые пиксели стёкол с их готовыми цветами
-            const d = nightDiffPx(pc, nightArt.px(), mask);
+            const d = nightDiffPx(pc, painted.px(), mask);
             if (d.outside > 0) console.warn(`[sprites] buildings/${id}/done_night: ${d.outside} изменённых пикселей вне окон${mask ? ' — отброшены маской done_lights' : ''}`);
             if (d.lit) layer = d.pc;
           } else if (mask) layer = wholeLightPx(mask);
-          if (nightArt?.art && !same(nightArt)) console.warn(`[sprites] buildings/${id}/done_night: не того сезона или размера — не используется`);
           if (layer) {
             buildings[id][st].night = [[own(layer)]];
             buildings[id][st].nightMode = 'whole';
           }
         } else {
-        let mask: PixelCanvas | undefined;
-        if (lights?.art) {
-          if (lights.w === r.w && lights.h === r.h) mask = lights.px();
-          else console.warn(`[sprites] buildings/${id}/done_lights: размер ${lights.w}×${lights.h}, а у done ${r.w}×${r.h} — маска не используется`);
-        }
-        // 3 варианта рисунка горящих окон — дома одного типа светятся по-разному
-        const night: Texture[][] = [];
-        for (let seed = 1; seed <= 3; seed++) {
-          const g = windowGroupsPx(pc, WINDOW_GROUPS, seed, mask);
-          if (g) night.push(g.map(own));
-        }
-        if (night.length) buildings[id][st].night = night;
+          const mask = same(lights) ? lights.px() : undefined;
+          // Для пятиэтажки принимаем только явно размеченные окна.
+          if (id !== 'panel5' || mask) {
+            const night: Texture[][] = [];
+            for (let seed = 1; seed <= 3; seed++) {
+              const g = windowGroupsPx(pc, WINDOW_GROUPS, seed, mask);
+              if (g) night.push(g.map(own));
+            }
+            if (night.length) buildings[id][st].night = night;
+          }
         }
       }
       const shBase = buildingShadowPx(id, st);
@@ -320,7 +337,8 @@ export async function createTextures(season: Season, grid: boolean): Promise<Tex
     tileInput: { groundPx: groundPx.map((r) => r.map((a) => new Uint8ClampedArray(a))), foam: rgb(p.foam), wet: rgb(p.wetSand), shallow: rgb(p.water[2]) }, trees, treeShadows, buildings, buildingShadows, personas,
     paths: Array.from({ length: 16 }, (_, m) => sprite(`paths/path_${String(m).padStart(2, '0')}`).texture),
     roads: Array.from({ length: 16 }, (_, m) => sprite(`roads/road_${String(m).padStart(2, '0')}`).texture),
-    bridges: Array.from({ length: 16 }, (_, m) => sprite(`roads/bridge_${String(m).padStart(2, '0')}`).texture),
+    roadCorners: Array.from({ length: 8 }, (_, q) => sprite(`roads/corner_${q}`).texture),
+    bridges: Array.from({ length: 16 }, (_, m) => sprite(`roads/bridge_${String(m).padStart(2, '0')}`)),
     ripples: [0, 1, 2, 3].map((f) => sprite(`water/ripple_${f}`).texture),
     citizenShadow: { texture: own(cs.pc), ox: cs.ox, oy: cs.oy },
     bubble: sprite('fx/bubble'),

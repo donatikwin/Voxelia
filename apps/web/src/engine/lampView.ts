@@ -1,5 +1,5 @@
 import { Container, Sprite } from 'pixi.js';
-import { PX, lampFacing, lampLevel, lightHash, tileToScreen, type WorldEdits } from '@voxelia/world';
+import { lampFacing, lampLevel, lightHash, tileToScreen, type WorldEdits } from '@voxelia/world';
 import { DepthLayer } from './depthLayer';
 import type { TextureSet } from './textures';
 
@@ -30,7 +30,8 @@ export class LampViews {
       pole.position.set(Math.round(base.sx - tex.lamp.ox), Math.round(base.sy - tex.lamp.oy));
       this.objects.put(pole, 10 * (X + Y));
 
-      const head = { x: Math.round(base.sx), y: Math.round(base.sy - tex.lamp.oy + 1.5 * PX) };
+      // плафон — в верхней части спрайта (~13% высоты от верха), как у арта и у заглушки
+      const head = { x: Math.round(base.sx), y: Math.round(base.sy - tex.lamp.oy + tex.lamp.texture.height * 0.13) };
       const glow = new Sprite(tex.lampGlow.texture);
       glow.position.set(head.x - tex.lampGlow.ox, head.y - tex.lampGlow.oy);
       glow.blendMode = 'add';

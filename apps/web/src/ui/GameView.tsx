@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Engine, EngineOptions, HoverInfo, Stats } from '@/engine/engine';
 import DebugPanel, { infoText, viewText } from './DebugPanel';
 import { authHeader, supabaseBrowser } from '@/lib/supabaseBrowser';
-import { loadSnapshot } from '@/lib/worldStore';
+import { loadSnapshot, type WorldState } from '@/lib/worldStore';
 
 const DEFAULT_OPTIONS: EngineOptions = {
   seed: 'voxelia',
@@ -66,7 +66,9 @@ export default function GameView({ mode = 'view' }: { mode?: 'view' | 'editor' }
       if (disposed) { engine.destroy(); return; }
       engineRef.current = engine;
       setReady(true);
-      void connectWorld(engine, editor, () => disposed, setNotice).then((stop) => { if (disposed) stop(); else stopWorld = stop; });
+      // время года из базы — у всех одинаковое (меняет админ в редакторе)
+      const onSnapshot = (s: WorldState) => setOpts((o) => (o.season === s.season ? o : { ...o, season: s.season }));
+      void connectWorld(engine, editor, () => disposed, setNotice, onSnapshot).then((stop) => { if (disposed) stop(); else stopWorld = stop; });
       (window as unknown as { voxelia: Engine }).voxelia = engine; // для отладки из консоли
     })();
     return () => {
@@ -97,6 +99,15 @@ export default function GameView({ mode = 'view' }: { mode?: 'view' | 'editor' }
   const update = (patch: Partial<EngineOptions>) => {
     setOpts((o) => ({ ...o, ...patch }));
     engineRef.current?.setOptions(patch);
+  };
+
+  // движок всегда рисует сезон из состояния страницы (его меняют и панель, и снимок из базы)
+  useEffect(() => { engineRef.current?.setOptions({ season: opts.season }); }, [opts.season]);
+
+  /** Панель редактора: смена времени года сохраняется в базу, остальное — только локально. */
+  const panelChange = (patch: Partial<EngineOptions>) => {
+    update(patch);
+    if (patch.season) void saveSeason(patch.season, setNotice);
   };
 
   useEffect(() => {
@@ -152,9 +163,9 @@ export default function GameView({ mode = 'view' }: { mode?: 'view' | 'editor' }
         opts={opts}
         stats={stats}
         hover={hover ?? selected}
-        onChange={update}
+        onChange={panelChange}
         onAddCitizen={(id?: string) => engineRef.current?.addCitizen(id)}
-        onAddFunds={() => void addFunds(engineRef.current, setNotice)}
+        onFunds={(n: number) => changeFunds(engineRef.current, n, setNotice)}
         onHome={() => engineRef.current?.centerOnSpawn()}
         onReloadSprites={() => engineRef.current?.reloadSprites()}
         onFilm={() => setFilming(true)}
@@ -169,7 +180,7 @@ export default function GameView({ mode = 'view' }: { mode?: 'view' | 'editor' }
  * в редакторе — отправлять правки на сервер. Без настроенной базы город работает локально, как раньше.
  * Возвращает функцию отписки.
  */
-async function connectWorld(engine: Engine, editor: boolean, disposed: () => boolean, notify: (s: string) => void): Promise<() => void> {
+async function connectWorld(engine: Engine, editor: boolean, disposed: () => boolean, notify: (s: string) => void, onSnapshot: (s: WorldState) => void): Promise<() => void> {
   const db = supabaseBrowser();
   if (!db) return () => {};
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -179,7 +190,7 @@ async function connectWorld(engine: Engine, editor: boolean, disposed: () => boo
     loading = true;
     try {
       const snap = await loadSnapshot(db);
-      if (!disposed()) engine.loadSnapshot(snap);
+      if (!disposed()) { engine.loadSnapshot(snap); onSnapshot(snap); }
     } catch (e) {
       notify(`Нет связи с сервером мира: ${(e as Error).message}`);
     } finally {
@@ -210,10 +221,36 @@ async function connectWorld(engine: Engine, editor: boolean, disposed: () => boo
   return () => { if (timer) clearTimeout(timer); void db.removeChannel(channel); engine.onAction = () => {}; };
 }
 
-/** +50 000 в казну: через сервер, если мир в базе, иначе локально. */
-async function addFunds(engine: Engine | null, notify: (s: string) => void) {
-  if (!engine) return;
-  if (!supabaseBrowser()) { engine.addFunds(50_000); return; }
-  const r = await fetch('/api/world/action', { method: 'POST', headers: { 'content-type': 'application/json', ...(await authHeader()) }, body: JSON.stringify({ funds: 50_000 }) });
-  if (!r.ok) notify(`⛔ ${((await r.json()) as { error?: string }).error ?? 'Ошибка'}`);
+/** Запрос правки на сервер: { error } — отказ, иначе новый баланс казны (если сервер его вернул). */
+async function postWorld(body: object): Promise<{ error: string } | { error?: undefined; treasury?: number }> {
+  try {
+    const r = await fetch('/api/world/action', { method: 'POST', headers: { 'content-type': 'application/json', ...(await authHeader()) }, body: JSON.stringify(body) });
+    const j = (await r.json().catch(() => ({}))) as { error?: string; treasury?: number };
+    return r.ok ? { treasury: j.treasury } : { error: j.error ?? 'Ошибка сервера' };
+  } catch {
+    return { error: 'Сервер недоступен' };
+  }
+}
+
+/**
+ * Добавить (n > 0) или убрать (n < 0) монеты из казны: через сервер, если мир в базе, иначе локально.
+ * Зрители видят новую сумму сразу — таблица world подписана на живые обновления.
+ * Возвращает текст ошибки или null.
+ */
+async function changeFunds(engine: Engine | null, n: number, notify: (s: string) => void): Promise<string | null> {
+  if (!engine) return 'Мир ещё не загружен';
+  const sum = Math.abs(n).toLocaleString('ru-RU');
+  if (!supabaseBrowser()) { engine.addFunds(n); notify(n > 0 ? `+${sum} в казну` : `−${sum} из казны`); return null; }
+  const r = await postWorld({ funds: n });
+  if (r.error !== undefined) return r.error;
+  if (r.treasury !== undefined && Number.isFinite(r.treasury)) engine.setTreasury(r.treasury);
+  notify(n > 0 ? `💰 +${sum} в казну` : `💸 −${sum} из казны`);
+  return null;
+}
+
+/** Сохранить время года в базу (видят все зрители). */
+async function saveSeason(season: EngineOptions['season'], notify: (s: string) => void) {
+  if (!supabaseBrowser()) return;
+  const r = await postWorld({ season });
+  if (r.error !== undefined) notify(`⛔ Время года не сохранено: ${r.error}`);
 }

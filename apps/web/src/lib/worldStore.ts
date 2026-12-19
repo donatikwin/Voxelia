@@ -18,10 +18,14 @@ async function all<T>(q: (from: number, to: number) => PromiseLike<{ data: T[] |
   }
 }
 
-export async function loadSnapshot(db: SupabaseClient): Promise<WorldSnapshot> {
+/** Время года города: хранится в world.season, меняет админ в редакторе, видят все. */
+export type WorldSeason = 'summer' | 'winter';
+export type WorldState = WorldSnapshot & { season: WorldSeason };
+
+export async function loadSnapshot(db: SupabaseClient): Promise<WorldState> {
   // версию мира читаем ДО зданий и клеток: если между чтениями кто-то записал правку,
   // версия уже устарела и сервер её не примет (apply_world_edit) — снимок перечитается.
-  const world = await db.from('world').select('seed, treasury, version').eq('id', 1).single();
+  const world = await db.from('world').select('seed, treasury, version, season').eq('id', 1).single();
   if (world.error) throw new Error(world.error.message);
   const [buildings, tiles] = await Promise.all([
     all<{ id: string; type: string; x: number; y: number; started_at: string }>((a, b) =>
@@ -33,6 +37,7 @@ export async function loadSnapshot(db: SupabaseClient): Promise<WorldSnapshot> {
     version: Number(world.data.version),
     seed: world.data.seed,
     treasury: Number(world.data.treasury),
+    season: world.data.season === 'winter' ? 'winter' : 'summer',
     buildings: buildings.map((b) => ({ id: b.id, type: b.type as BuildingTypeId, x: b.x, y: b.y, startedAt: Date.parse(b.started_at) })),
     tiles,
   };

@@ -8,6 +8,20 @@ export const dynamic = 'force-dynamic';
 
 const json = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: { 'cache-control': 'no-store' } });
 const MAX_BODY = 4096;
+/** Сколько монет можно добавить или убрать за одну операцию. */
+const MAX_FUNDS = 1_000_000_000;
+
+/**
+ * Запрос со страницы этого же сайта: хост из Origin совпадает с хостом, на который пришёл запрос.
+ * Сравниваем с заголовком Host, а не с req.url: в dev сервер считает свой адрес localhost:3000,
+ * и при входе по адресу в сети (192.168.x.x:3000, телефон) все правки отклонялись как «чужой сайт».
+ */
+function sameSite(req: Request): boolean {
+  const origin = req.headers.get('origin');
+  if (!origin) return true; // не браузерный запрос; запись всё равно только с Bearer-токеном админа
+  const host = req.headers.get('x-forwarded-host')?.split(',')[0].trim() || req.headers.get('host');
+  try { return !!host && new URL(origin).host === host; } catch { return false; }
+}
 
 /**
  * Правка мира из редактора. Сервер — закон:
@@ -16,8 +30,7 @@ const MAX_BODY = 4096;
  * 4) запись одной транзакцией apply_world_edit (деньги + здания + клетки) при неизменной версии мира.
  */
 export async function POST(req: Request) {
-  const origin = req.headers.get('origin');
-  if (origin && origin !== new URL(req.url).origin) return json({ error: 'Чужой сайт' }, 403);
+  if (!sameSite(req)) return json({ error: 'Чужой сайт' }, 403);
   if (!rateLimit(`ip:${clientIp(req)}`, 5, 30)) return json({ error: 'Слишком часто — подождите' }, 429);
 
   const auth = await requireAdmin(req);
@@ -26,13 +39,22 @@ export async function POST(req: Request) {
 
   const text = await req.text();
   if (text.length > MAX_BODY) return json({ error: 'Слишком большой запрос' }, 413);
-  let body: { action?: unknown; funds?: unknown };
+  let body: { action?: unknown; funds?: unknown; season?: unknown };
   try { body = JSON.parse(text); } catch { return json({ error: 'Плохой запрос' }, 400); }
   const db = supabaseAdmin();
 
+  // Время года: на правила мира не влияет, поэтому без apply_world_edit и без смены world.version.
+  if (body.season !== undefined) {
+    if (body.season !== 'summer' && body.season !== 'winter') return json({ error: 'Неизвестное время года' }, 400);
+    const r = await db.from('world').update({ season: body.season, updated_at: new Date().toISOString() }).eq('id', 1);
+    if (r.error) { console.error('[world/action] season', r.error.message); return json({ error: 'Не удалось сохранить время года' }, 500); }
+    return json({ ok: true, season: body.season });
+  }
+
   if (body.funds !== undefined) {
     const n = Number(body.funds);
-    if (!Number.isInteger(n) || n <= 0 || n > 1_000_000) return json({ error: 'Плохая сумма' }, 400);
+    // плюс — добавить в казну, минус — убрать; уйти ниже нуля не даст apply_world_edit (insufficient_funds)
+    if (!Number.isSafeInteger(n) || n === 0 || Math.abs(n) > MAX_FUNDS) return json({ error: 'Плохая сумма' }, 400);
   } else if (!parseAction(body.action)) return json({ error: 'Неизвестное действие' }, 400);
   const action = body.funds === undefined ? parseAction(body.action)! : null;
 
@@ -41,7 +63,7 @@ export async function POST(req: Request) {
     const snap = await loadSnapshot(db);
     let amount: number, reason: string, ref: string | null, diff: EditDiff | null = null;
     if (!action) {
-      amount = Number(body.funds); reason = 'Пополнение из редактора'; ref = null;
+      amount = Number(body.funds); reason = amount > 0 ? 'Пополнение из редактора' : 'Списание из редактора'; ref = null;
     } else {
       const res = applyAction(createWorld(snap.seed), editsFromSnapshot(snap), snap.treasury, action, Date.now());
       if (!res.ok) return json({ error: res.reason }, 409);

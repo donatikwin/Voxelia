@@ -15,7 +15,9 @@ export function supabaseAdmin(): SupabaseClient {
 /** После стольких часов с ввода кода из приложения вход в редактор надо подтвердить заново. */
 export const ADMIN_SESSION_HOURS = 12;
 
-export type AdminCheck = { ok: true; userId: string } | { ok: false; status: 401 | 403; error: string };
+/** Почему не пустили: по коду страница входа решает, что показать (форму входа, ввод кода или «нет прав»). */
+export type AdminDenyCode = 'no_db' | 'no_session' | 'invalid' | 'need_totp' | 'stale_totp' | 'forbidden';
+export type AdminCheck = { ok: true; userId: string } | { ok: false; status: 401 | 403; code: AdminDenyCode; error: string };
 
 /**
  * Можно ли этому токену менять мир. Проверяется на КАЖДОМ запросе:
@@ -23,19 +25,19 @@ export type AdminCheck = { ok: true; userId: string } | { ok: false; status: 401
  * не раньше ADMIN_SESSION_HOURS назад, и пользователь есть в таблице admins.
  */
 export async function checkAdminToken(token: string | null | undefined, db: SupabaseClient = supabaseAdmin()): Promise<AdminCheck> {
-  if (!token) return { ok: false, status: 401, error: 'Нужен вход админа' };
+  if (!token) return { ok: false, status: 401, code: 'no_session', error: 'Нужен вход админа' };
   const [claimsRes, userRes] = await Promise.all([db.auth.getClaims(token), db.auth.getUser(token)]);
   const claims = claimsRes.data?.claims;
   if (claimsRes.error || userRes.error || !claims?.sub || userRes.data.user?.id !== claims.sub)
-    return { ok: false, status: 401, error: 'Сессия недействительна — войдите заново' };
-  if (claims.aal !== 'aal2') return { ok: false, status: 401, error: 'Подтвердите вход кодом из приложения' };
+    return { ok: false, status: 401, code: 'invalid', error: 'Сессия недействительна — войдите заново' };
+  if (claims.aal !== 'aal2') return { ok: false, status: 401, code: 'need_totp', error: 'Подтвердите вход кодом из приложения' };
   const amr = (claims.amr ?? []) as { method: string; timestamp: number }[];
   const totpAt = Math.max(0, ...amr.filter((m) => m.method === 'totp' || m.method === 'mfa/totp').map((m) => m.timestamp));
   if (Date.now() / 1000 - totpAt > ADMIN_SESSION_HOURS * 3600)
-    return { ok: false, status: 401, error: 'Вход устарел — подтвердите кодом заново' };
+    return { ok: false, status: 401, code: 'stale_totp', error: 'Вход устарел — подтвердите кодом заново' };
   const admin = await db.from('admins').select('user_id').eq('user_id', claims.sub).maybeSingle();
-  if (admin.error) return { ok: false, status: 403, error: 'Не удалось проверить права' };
-  if (!admin.data) return { ok: false, status: 403, error: 'Нет прав админа' };
+  if (admin.error) return { ok: false, status: 403, code: 'forbidden', error: 'Не удалось проверить права' };
+  if (!admin.data) return { ok: false, status: 403, code: 'forbidden', error: 'Нет прав админа' };
   return { ok: true, userId: claims.sub };
 }
 

@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { supabaseBrowser } from '@/lib/supabaseBrowser';
+import { authHeader, supabaseBrowser } from '@/lib/supabaseBrowser';
+import type { AdminCheck } from '@/server/supabaseAdmin';
 
 /**
  * Вход в редактор: почта + пароль (Supabase Auth), затем код из приложения-аутентификатора (TOTP, 2FA).
@@ -50,10 +51,26 @@ export default function AdminLogin() {
       setStep({ s: 'enroll', factorId: e.data.id, qr: e.data.totp.qr_code, secret: e.data.totp.secret });
       return;
     }
-    const admin = await db.from('admins').select('user_id').eq('user_id', session.user.id).maybeSingle();
-    if (!admin.data) { setStep({ s: 'denied' }); return; }
-    setStep({ s: 'ok' });
-    location.replace('/editor');
+    // Переходить в /editor только если пустит сервер: у него те же правила, что у страницы редактора
+    // (в т.ч. «код вводился не позже ADMIN_SESSION_HOURS назад»). Иначе /login ↔ /editor зацикливаются.
+    let check: AdminCheck;
+    try {
+      const r = await fetch('/api/admin/check', { headers: await authHeader(), cache: 'no-store' });
+      check = await r.json();
+    } catch {
+      setError('Сервер не отвечает — обновите страницу'); setStep({ s: 'login' }); return;
+    }
+    if (check.ok) { setStep({ s: 'ok' }); location.replace('/editor'); return; }
+    setError(check.error);
+    if (check.code === 'forbidden') { setStep({ s: 'denied' }); return; }
+    if (check.code === 'need_totp' || check.code === 'stale_totp') {
+      const f = await db.auth.mfa.listFactors();
+      const totp = f.data?.totp.find((x) => x.status === 'verified');
+      if (totp) { setStep({ s: 'verify', factorId: totp.id }); return; }
+    }
+    // сессия недействительна (отозвана, испорчена) — забыть её локально и войти заново
+    await db.auth.signOut({ scope: 'local' });
+    setStep({ s: 'login' });
   }, []);
 
   useEffect(() => { void route(); }, [route]);

@@ -47,7 +47,7 @@ export class PixelCanvas {
   }
 }
 
-function inConvex(pts: [number, number][], x: number, y: number) {
+export function inConvex(pts: [number, number][], x: number, y: number) {
   let sign = 0;
   for (let i = 0; i < pts.length; i++) {
     const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % pts.length];

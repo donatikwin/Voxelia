@@ -122,3 +122,7 @@ canvas { display: block; image-rendering: pixelated; }
 .gate-card code { color: #ffd27a; }
 .gate-error { color: #ff9a7a; margin-top: 10px !important; }
 .signout { position: fixed; left: calc(12px + env(safe-area-inset-left)); top: calc(12px + env(safe-area-inset-top)); width: 36px; height: 36px; z-index: 4; }
+
+/* Редактор: поле суммы для казны */
+.debug .funds { margin: 3px 0; }
+.debug .funds-error { color: #ff8a7a; margin: 2px 0 0; }
