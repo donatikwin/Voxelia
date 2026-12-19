@@ -96,6 +96,7 @@ export class Citizen {
     this.persona = Citizen.findPersona(tex, this.personaId);
     this.shadow.texture = tex.citizenShadow.texture;
     this.bubble.texture = tex.bubble.texture;
+    this.sprite.texture = this.persona.get(this.variant, this.heading, 'idle').frames[0].texture;
   }
 
   destroy() { this.sprite.destroy(); this.shadow.destroy(); this.bubble.destroy(); }

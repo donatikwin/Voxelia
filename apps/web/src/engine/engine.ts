@@ -373,11 +373,18 @@ export class Engine {
     this.app.renderer.background.color = PALETTES[this.opts.season].grass[0];
     this.source.configure(this.opts.seed, this.tex.tileInput);
     this.preloading = this.preload();
-    for (const v of this.buildings.values()) { v.setStage(this.tex, v.stage!); v.setWindows(this.hour, this.dark); }
+    for (const v of this.buildings.values()) if (v.stage) { v.setStage(this.tex, v.stage); v.setWindows(this.hour, this.dark); }
     for (const c of this.citizens) c.setTextures(this.tex);
     this.lamps.reset();
-    this.pathsVersion = -1;
-    old.destroy();
+    // всё, что ещё держит старые текстуры, перерисовываем сразу, а не «когда-нибудь»:
+    // курсор обновлялся только при смене клетки — с уничтоженной текстурой рендер падал (alphaMode of null)
+    this.drawPaths();
+    for (const c of this.roadPreview.removeChildren()) c.destroy();
+    this.cursor.texture = this.tex.cursorOk;
+    if (this.ghost.parent) this.ghost.removeFromParent();
+    this.lastHoverKey = '';
+    // старый набор освобождаем с запасом: пусть пройдёт несколько кадров уже на новых текстурах
+    setTimeout(() => old.destroy(), 1000);
   }
 
   /* ---------------- чанки ---------------- */

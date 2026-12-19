@@ -3,12 +3,14 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Engine, EngineOptions, HoverInfo, Stats } from '@/engine/engine';
 import DebugPanel, { infoText, viewText } from './DebugPanel';
+import LoadingScreen from './LoadingScreen';
+import InstallAppButton from './InstallAppButton';
 import { authHeader, supabaseBrowser } from '@/lib/supabaseBrowser';
 import { loadSnapshot, type WorldState } from '@/lib/worldStore';
 
 const DEFAULT_OPTIONS: EngineOptions = {
   seed: 'voxelia',
-  season: 'summer',
+  season: 'winter',
   grid: false,
   chunkBorders: false,
   timeScale: 1,
@@ -58,7 +60,11 @@ export default function GameView({ mode = 'view' }: { mode?: 'view' | 'editor' }
       // pixi.js работает только в браузере — грузим движок динамически
       const { Engine } = await import('@/engine/engine');
       if (disposed) return;
-      engine = new Engine(DEFAULT_OPTIONS);
+      // время года берём из базы до создания движка: без летнего кадра и без пересборки текстур при старте
+      const season = await loadSeason();
+      if (disposed) return;
+      setOpts((o) => (o.season === season ? o : { ...o, season }));
+      engine = new Engine({ ...DEFAULT_OPTIONS, season });
       engine.onHover = setHover;
       engine.onStats = setStats;
       engine.onSelect = setSelected;
@@ -125,7 +131,7 @@ export default function GameView({ mode = 'view' }: { mode?: 'view' | 'editor' }
   return (
     <>
       <div ref={hostRef} className="game" />
-      {!ready && <div className="loading">Строим мир…</div>}
+      <LoadingScreen done={ready} />
       {notice && !filming && <div className="notice">{notice}</div>}
       {filming && <button className="btn film-exit" aria-label="Показать интерфейс" onClick={() => setFilming(false)}>👁</button>}
       {!filming && <>
@@ -137,14 +143,15 @@ export default function GameView({ mode = 'view' }: { mode?: 'view' | 'editor' }
           <div className="hud-card"><small>Время</small><b>{stats.clock}</b></div>
         </div>
       )}
-      {ready && (
-        <div className="zoom">
+      <div className="zoom">
+        {ready && <>
           <button className="btn" aria-label="Приблизить" disabled={!!stats && stats.zoom >= 4} onClick={() => engineRef.current?.zoomStep(1)}>+</button>
           <div className="level">×{stats?.zoom === undefined ? '' : +stats.zoom.toFixed(2)}</div>
           <button className="btn" aria-label="Отдалить" disabled={!!stats && stats.zoom <= 0.5} onClick={() => engineRef.current?.zoomStep(-1)}>−</button>
           <button className="btn" aria-label="К дому" onClick={() => engineRef.current?.centerOnSpawn()}>⌂</button>
-        </div>
-      )}
+        </>}
+        {!editor && <InstallAppButton />}
+      </div>
       {!editor && selected && (
         <div className="pick view">
           {viewText(selected)}
@@ -180,6 +187,18 @@ export default function GameView({ mode = 'view' }: { mode?: 'view' | 'editor' }
  * в редакторе — отправлять правки на сервер. Без настроенной базы город работает локально, как раньше.
  * Возвращает функцию отписки.
  */
+/** Время года из базы (одна строка world). Нет связи — зима по умолчанию. */
+async function loadSeason(): Promise<EngineOptions['season']> {
+  try {
+    const db = supabaseBrowser();
+    if (!db) return DEFAULT_OPTIONS.season;
+    const { data } = await db.from('world').select('season').eq('id', 1).maybeSingle();
+    return data?.season === 'summer' || data?.season === 'winter' ? data.season : DEFAULT_OPTIONS.season;
+  } catch {
+    return DEFAULT_OPTIONS.season;
+  }
+}
+
 async function connectWorld(engine: Engine, editor: boolean, disposed: () => boolean, notify: (s: string) => void, onSnapshot: (s: WorldState) => void): Promise<() => void> {
   const db = supabaseBrowser();
   if (!db) return () => {};
